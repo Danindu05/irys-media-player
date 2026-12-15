@@ -1,0 +1,225 @@
+// The interface between the Rust application and the UI. Rust owns the
+// state and pushes it into these globals; the UI reports user intent back
+// through the callbacks. No playback logic lives in Slint.
+
+export struct TrackItem {
+    id: int,
+    label: string,
+    detail: string,
+    selected: bool,
+}
+
+export struct ChapterItem {
+    title: string,
+    start: float,
+    time: string,
+}
+
+// A cached range of the media, as fractions of the duration (0..1).
+export struct RangeItem {
+    start: float,
+    end: float,
+}
+
+export struct PlaylistItem {
+    // Position in the full playlist; the list shown may be filtered.
+    index: int,
+    title: string,
+    detail: string,
+    current: bool,
+}
+
+export struct RecentItem {
+    title: string,
+    detail: string,
+    // Fraction watched, or -1 when unknown.
+    progress: float,
+}
+
+export struct InfoRow {
+    label: string,
+    value: string,
+}
+
+export struct InfoSection {
+    title: string,
+    rows: [InfoRow],
+}
+
+export global Playback {
+    // Rust -> UI
+    in property <bool> has-media;
+    in property <bool> loading;
+    in property <bool> paused: true;
+    in property <bool> ended;
+    in property <bool> buffering;
+    in property <int> buffering-percent;
+    in property <bool> has-video;
+    in property <float> position;
+    in property <float> duration;
+    in property <bool> seekable;
+    in property <float> volume: 100;
+    in property <bool> muted;
+    in property <float> speed: 1;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <[TrackItem]> audio-tracks;
+    in property <[TrackItem]> subtitle-tracks;
+    in property <bool> subtitles-off: true;
+    in property <[ChapterItem]> chapters;
+    in property <int> chapter: -1;
+    in property <[RangeItem]> buffered;
+    in property <bool> has-previous;
+    in property <bool> has-next;
+    in property <float> sub-delay;
+    in property <float> audio-delay;
+    in property <float> sub-scale: 1;
+    in property <string> aspect: "Auto";
+    in property <int> rotation;
+    in property <float> zoom;
+    in property <string> repeat-mode: "off";
+    in property <bool> shuffle;
+    in property <string> error-title;
+    in property <string> error-detail;
+    in-out property <bool> show-remaining;
+    // The short and long jumps from the settings, in seconds.
+    in property <float> seek-short: 5;
+    in property <float> seek-long: 10;
+
+    // UI -> Rust
+    callback play-pause();
+    callback stop();
+    // `final` is false while the user drags the timeline.
+    callback seek-to(seconds: float, final: bool);
+    callback seek-by(seconds: float);
+    callback set-volume(volume: float);
+    callback toggle-mute();
+    callback set-speed(speed: float);
+    callback select-audio(id: int);
+    // -1 hides subtitles.
+    callback select-subtitle(id: int);
+    callback load-subtitle();
+    callback previous();
+    callback next();
+    callback select-chapter(index: int);
+    callback frame-step(forward: bool);
+    callback screenshot();
+    callback cycle-repeat();
+    callback toggle-shuffle();
+    callback adjust-sub-delay(seconds: float);
+    callback adjust-audio-delay(seconds: float);
+    callback adjust-sub-scale(delta: float);
+    callback set-aspect(aspect: string);
+    callback rotate();
+    callback adjust-zoom(delta: float);
+    callback reset-video();
+    callback dismiss-error();
+    // Title of the chapter playing at `seconds`, or "".
+    pure callback chapter-title(seconds: float) -> string;
+}
+
+export global Shell {
+    // Rust -> UI
+    in property <string> window-title: "Irys Player";
+    in property <bool> fullscreen;
+    in property <bool> maximized;
+    in property <bool> compact;
+    in property <bool> custom-titlebar: true;
+    in property <bool> on-top;
+    in property <bool> show-recent: true;
+    in property <bool> playlist-open;
+    in property <bool> controls-active: true;
+    in property <bool> pointer-inside;
+    // Pointer position in logical pixels, from the window event hook.
+    in property <length> pointer-x;
+    in property <length> pointer-y;
+    in property <bool> drop-hover;
+    // False where files cannot be dropped onto the window (native Wayland
+    // windows), so the welcome screen does not offer it.
+    in property <bool> drops-supported: true;
+    in property <bool> hide-cursor: true;
+    in property <bool> click-to-pause: true;
+    in property <bool> wheel-volume: true;
+    in property <[RecentItem]> recent;
+    in property <string> osd-text;
+    in property <image> osd-icon;
+    in property <int> osd-serial;
+    in property <string> version;
+    in property <bool> media-info-open;
+    in property <[InfoSection]> media-info;
+    in property <bool> url-dialog-open;
+    in property <string> url-error;
+    in property <string> app-error;
+    // Shortcut hints for tooltips, keyed by action.
+    in property <string> key-play-pause: "Space";
+    in property <string> key-fullscreen: "F";
+    in property <string> key-mute: "M";
+    in property <string> key-open: "Ctrl+O";
+    in property <string> key-playlist: "Ctrl+P";
+    in property <string> key-settings: "Ctrl+Comma";
+    in property <string> key-screenshot: "S";
+    in property <string> key-compact: "Ctrl+Shift+M";
+    // UI-owned state that Rust reads.
+    in-out property <bool> menu-open;
+    in-out property <bool> scrubbing;
+
+    // UI -> Rust
+    callback open-files();
+    callback open-folder();
+    callback show-url-dialog();
+    callback open-url(url: string);
+    callback close-url-dialog();
+    callback open-recent(index: int);
+    callback remove-recent(index: int);
+    callback clear-recent();
+    callback back();
+    callback toggle-fullscreen();
+    callback toggle-compact();
+    callback toggle-playlist();
+    // The visible control bar covers this much of the bottom of the video.
+    callback controls-cover(height: length);
+    callback open-settings();
+    callback show-media-info();
+    callback close-media-info();
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+    callback quit();
+    callback video-clicked();
+    callback video-double-clicked();
+    callback wheel(delta: float);
+    // Returns true when the key triggered a shortcut.
+    callback key-pressed(text: string, ctrl: bool, shift: bool, alt: bool, meta: bool, repeat: bool) -> bool;
+    // Move the keyboard focus as Tab (forward) or Shift+Tab would; the arrow
+    // keys use it in the flyouts.
+    callback move-focus(forward: bool);
+}
+
+export global Library {
+    in property <[PlaylistItem]> items;
+    in property <int> current: -1;
+    // Where the playing entry is in `items`, which may be filtered; -1 when
+    // it is not there.
+    in property <int> current-row: -1;
+    in property <string> summary;
+    in-out property <string> filter;
+
+    callback play(index: int);
+    callback remove(index: int);
+    callback move(from: int, to: int);
+    callback clear();
+    callback add-files();
+    callback add-folder();
+    callback import();
+    callback export();
+    callback filter-changed(text: string);
+}
+
+// One shared tooltip, drawn above everything else by the window.
+export global TooltipState {
+    in-out property <string> text;
+    in-out property <length> anchor-x;
+    in-out property <length> anchor-y;
+    in-out property <bool> below;
+    in-out property <bool> visible;
+}

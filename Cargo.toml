@@ -1,0 +1,86 @@
+[package]
+name = "irys-player"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A lightweight, native, open-source media player for Linux and Windows."
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Danindu05/irys-media-player"
+readme = "README.md"
+keywords = ["media-player", "video", "mpv", "slint"]
+categories = ["multimedia::video", "multimedia::audio"]
+default-run = "irys"
+
+[workspace]
+members = ["tools/icon-gen"]
+
+[[bin]]
+name = "irys"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.6.10", features = ["derive"] }
+directories = "6"
+glow = "0.18"
+interprocess = "2.4"
+libloading = "0.8"
+raw-window-handle = "0.6"
+rfd = "0.18.0"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "accessibility", "raw-window-handle-06", "unstable-winit-030"] }
+thiserror = "2"
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi", "std"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target."cfg(windows)".dependencies]
+souvlaki = { version = "0.9", default-features = false }
+
+[target."cfg(windows)".build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
+# Debian package, built by `cargo deb` (https://github.com/kornelski/cargo-deb).
+[package.metadata.deb]
+maintainer = "Danindu05 <179435939+Danindu05@users.noreply.github.com>"
+copyright = "2026, the Irys Player contributors"
+license-file = ["LICENSE", "0"]
+extended-description = """\
+Irys Player is a native, minimal media player. The video fills the window, \
+the controls stay out of the way until you need them, and it plays nearly \
+anything libmpv can, including 10-bit HEVC and H.264 in MKV and MP4."""
+section = "video"
+priority = "optional"
+# libmpv, OpenGL, xkbcommon, X11 and Wayland are loaded at run time, so the
+# automatic scan cannot see them.
+depends = "$auto, libmpv2 | libmpv1, libegl1, libgl1, libxkbcommon0"
+recommends = "libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0"
+suggests = "fonts-noto-core"
+assets = [
+    ["target/release/irys", "usr/bin/", "755"],
+    ["data/io.github.danindu05.IrysPlayer.desktop", "usr/share/applications/", "644"],
+    ["data/io.github.danindu05.IrysPlayer.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["assets/logo/irys.svg", "usr/share/icons/hicolor/scalable/apps/io.github.danindu05.IrysPlayer.svg", "644"],
+    ["assets/logo/png/irys-16.png", "usr/share/icons/hicolor/16x16/apps/io.github.danindu05.IrysPlayer.png", "644"],
+    ["assets/logo/png/irys-24.png", "usr/share/icons/hicolor/24x24/apps/io.github.danindu05.IrysPlayer.png", "644"],
+    ["assets/logo/png/irys-32.png", "usr/share/icons/hicolor/32x32/apps/io.github.danindu05.IrysPlayer.png", "644"],
+    ["assets/logo/png/irys-48.png", "usr/share/icons/hicolor/48x48/apps/io.github.danindu05.IrysPlayer.png", "644"],
+    ["assets/logo/png/irys-64.png", "usr/share/icons/hicolor/64x64/apps/io.github.danindu05.IrysPlayer.png", "644"],
+    ["assets/logo/png/irys-128.png", "usr/share/icons/hicolor/128x128/apps/io.github.danindu05.IrysPlayer.png", "644"],
+    ["assets/logo/png/irys-256.png", "usr/share/icons/hicolor/256x256/apps/io.github.danindu05.IrysPlayer.png", "644"],
+    ["assets/logo/png/irys-512.png", "usr/share/icons/hicolor/512x512/apps/io.github.danindu05.IrysPlayer.png", "644"],
+    ["README.md", "usr/share/doc/irys-player/", "644"],
+    ["THIRD_PARTY_NOTICES.md", "usr/share/doc/irys-player/", "644"],
+    # Written by packaging/crate-licenses.py.
+    ["target/rust-crates.txt", "usr/share/doc/irys-player/", "644"],
+]

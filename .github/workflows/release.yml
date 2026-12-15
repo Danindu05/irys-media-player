@@ -1,0 +1,437 @@
+name: Release
+
+# Builds the packages, archives of their sources and one list of checksums.
+# Run it by hand to get them as workflow artifacts. Pushing a version tag
+# such as v0.1.0 also creates a draft GitHub release with them, to be
+# reviewed and published by hand.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        name: Read the version and check the tag
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "irys-player") | .version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match version $version in Cargo.toml."
+            exit 1
+          fi
+          # Software centres show the first release the AppStream data lists.
+          listed=$(grep -o -m 1 '<release version="[^"]*"' data/*.metainfo.xml | cut -d '"' -f 2)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$listed" != "$version" ]; then
+            echo "::error::The AppStream data lists ${listed:-no release} first, not $version."
+            exit 1
+          fi
+
+  linux:
+    name: Linux packages
+    needs: version
+    # The oldest supported release, so the packages run on Ubuntu 22.04,
+    # Debian 12 and newer.
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          # Irys loads libmpv at run time: it is only needed for the AppImage.
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libmpv1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb@3.8.0
+      - run: cargo build --release --locked
+      - run: packaging/crate-licenses.py target/rust-crates.txt
+      - run: cargo deb --no-build
+      - name: Show the Debian package
+        run: |
+          mkdir -p dist
+          cp target/debian/*.deb dist/
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+      - run: packaging/linux/build-appimage.sh dist
+      - name: Check the AppImage
+        run: |
+          appimage="$PWD/dist/Irys-Player-$VERSION-x86_64.AppImage"
+          ls -l "$appimage"
+          cd "$RUNNER_TEMP"
+          "$appimage" --appimage-extract > /dev/null
+          squashfs-root/usr/bin/irys --version
+          test -s squashfs-root/usr/share/doc/irys-player/rust-crates.txt
+          echo "$(ls squashfs-root/usr/lib | wc -l) libraries in usr/lib"
+          libmpv=$(ls squashfs-root/usr/lib/libmpv.so.* | head -n 1)
+          if ldd "$libmpv" | grep 'not found'; then exit 1; fi
+          # Load the bundled libmpv as Irys would, and ask for its API version.
+          python3 -I -c 'import ctypes, sys
+          mpv = ctypes.CDLL(sys.argv[1])
+          version = mpv.mpv_client_api_version()
+          print(f"libmpv client API {version >> 16}.{version & 0xffff}")' "$libmpv"
+      - name: Collect the sources of the libraries in the AppImage
+        run: |
+          # Ubuntu's source packages, from the archive the libraries came from.
+          # The runner names it directly or through a list of mirrors.
+          grep -hE '^deb (mirror\+file:|https?://[^ ]*(archive|security)\.ubuntu\.com/)' \
+            /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2> /dev/null \
+            | sed 's/^deb /deb-src /' | sudo tee /etc/apt/sources.list.d/irys-deb-src.list
+          sudo apt-get update
+          packaging/linux/appimage-sources.sh dist
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-packages
+          # One folder, so the artifact holds the files without folders.
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-appimage
+          path: dist/*-appimage-sources.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  libmpv:
+    name: libmpv for Windows
+    needs: version
+    uses: ./.github/workflows/libmpv.yml
+    with:
+      sources: Irys-Player-${{ needs.version.outputs.version }}-windows-sources.tar
+
+  windows:
+    name: Windows packages
+    needs: [version, libmpv]
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PACKAGE: Irys-Player-${{ needs.version.outputs.version }}-windows-x86_64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo build --release --locked
+      - uses: actions/download-artifact@v8
+        with:
+          name: libmpv-windows
+          path: ${{ runner.temp }}/libmpv
+      - name: Assemble the portable ZIP
+        shell: pwsh
+        run: |
+          $dir = Join-Path dist $env:PACKAGE
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item target\release\irys.exe (Join-Path $dir 'Irys.exe')
+          Copy-Item "$env:RUNNER_TEMP\libmpv\*" $dir -Recurse
+          Copy-Item LICENSE (Join-Path $dir 'LICENSE.txt')
+          Copy-Item README.md, THIRD_PARTY_NOTICES.md $dir
+          python packaging/crate-licenses.py (Join-Path $dir 'licenses\rust-crates.txt')
+          if ($LASTEXITCODE -ne 0) { throw "crate-licenses.py failed with exit code $LASTEXITCODE." }
+          Compress-Archive -Path $dir -DestinationPath "dist\$env:PACKAGE.zip"
+          Get-ChildItem $dir | Format-Table Name, Length
+      - name: Check that the packaged Irys answers
+        shell: pwsh
+        run: |
+          $output = & "dist\$env:PACKAGE\Irys.exe" --version | Out-String
+          Write-Host "Irys.exe --version: $output"
+          if ($output -notmatch '^irys \d+\.\d+\.\d+') { throw 'Irys.exe --version printed nothing useful.' }
+          # Load the packaged libmpv as Irys would, and ask for its API version.
+          $dll = (Resolve-Path "dist\$env:PACKAGE\libmpv-2.dll").Path
+          Add-Type -TypeDefinition @"
+          using System.Runtime.InteropServices;
+          public static class Libmpv {
+              [DllImport(@"$dll", CallingConvention = CallingConvention.Cdecl)]
+              public static extern uint mpv_client_api_version();
+          }
+          "@
+          $version = [Libmpv]::mpv_client_api_version()
+          Write-Host "libmpv client API $($version -shr 16).$($version -band 0xffff)"
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup's ISCC.exe was not found." }
+          # Windows file versions are numbers only: drop any pre-release suffix.
+          $fileVersion = $env:VERSION -replace '[-+].*$', ''
+          & $iscc "/DAppVersion=$env:VERSION" "/DFileVersion=$fileVersion" `
+            "/DPortableDir=$PWD\dist\$env:PACKAGE" "/DOutputDir=$PWD\dist" packaging\windows\irys.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
+      - name: Install, check and uninstall
+        shell: pwsh
+        run: |
+          function Get-Value($Key, $Name) { (Get-ItemProperty -LiteralPath $Key -ErrorAction SilentlyContinue).$Name }
+          function Assert-All($Stage, $Checks) {
+            $failed = $Checks.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object Key
+            if ($failed) { throw "$Stage checks failed: $($failed -join '; ')" }
+            Write-Host "$Stage checks passed: $($Checks.Keys -join '; ')"
+          }
+          $app = "$env:RUNNER_TEMP\Irys Player"
+          $log = "$env:RUNNER_TEMP\setup.log"
+          $classes = 'HKCU:\Software\Classes'
+
+          $setup = Start-Process "$PWD\dist\$env:PACKAGE-setup.exe" -Wait -PassThru -ArgumentList '/VERYSILENT',
+            '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/TASKS=associate', "/DIR=`"$app`"", "/LOG=`"$log`""
+          if ($setup.ExitCode -ne 0) { Get-Content $log; throw "Setup failed with exit code $($setup.ExitCode)." }
+          Assert-All 'Install' ([ordered]@{
+            'Irys.exe' = Test-Path "$app\Irys.exe"
+            'libmpv-2.dll' = Test-Path "$app\libmpv-2.dll"
+            'license texts' = (Test-Path "$app\licenses\mpv\LICENSE.GPL") -and (Test-Path "$app\licenses\rust-crates.txt")
+            'open command' = (Get-Value "$classes\IrysPlayer.Video\shell\open\command" '(default)') -eq "`"$app\Irys.exe`" -- `"%1`""
+            'Open with .mkv' = (Get-Value "$classes\.mkv\OpenWithProgids" 'IrysPlayer.Video') -eq ''
+            'Default apps .mkv' = (Get-Value 'HKCU:\Software\Irys Player\Capabilities\FileAssociations' '.mkv') -eq 'IrysPlayer.Video'
+            'registered' = (Get-Value 'HKCU:\Software\RegisteredApplications' 'Irys Player') -eq 'Software\Irys Player\Capabilities'
+            'no default program set' = $null -eq (Get-Value "$classes\.mkv" '(default)')
+            # Out-String waits for Irys, a GUI program, and collects what it prints.
+            'Irys answers' = (& "$app\Irys.exe" --version | Out-String) -match '^irys \d+\.\d+\.\d+'
+          })
+
+          Start-Process "$app\unins000.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          # The uninstaller hands over to a copy of itself: wait for the files to go.
+          for ($i = 0; $i -lt 60 -and (Test-Path "$app\Irys.exe"); $i++) { Start-Sleep -Seconds 1 }
+          Assert-All 'Uninstall' ([ordered]@{
+            'Irys.exe removed' = -not (Test-Path "$app\Irys.exe")
+            'program ID removed' = -not (Test-Path "$classes\IrysPlayer.Video")
+            'Open with removed' = $null -eq (Get-Value "$classes\.mkv\OpenWithProgids" 'IrysPlayer.Video')
+            'Default apps removed' = -not (Test-Path 'HKCU:\Software\Irys Player')
+            'registration removed' = $null -eq (Get-Value 'HKCU:\Software\RegisteredApplications' 'Irys Player')
+          })
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-packages
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  source:
+    name: Source archive
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Archive Irys with the crates it builds with
+        run: packaging/source-archive.sh dist
+      - name: Check that the archive builds offline
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xJf dist/*-source.tar.xz -C "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP"/unpacked/irys-player-*
+          CARGO_HOME="$RUNNER_TEMP/cargo-home" cargo check --offline --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-irys
+          path: dist/*-source.tar.xz
+          if-no-files-found: error
+          retention-days: 1
+
+  flatpak-sources:
+    name: Flatpak crate list
+    runs-on: ubuntu-24.04
+    env:
+      # flatpak-builder-tools, pinned to a commit and checked by SHA-256, and
+      # the versions its lock file names.
+      GENERATOR_COMMIT: 41c20aa10819cdb2a4f3ca171758a96d1955c018
+      GENERATOR_SHA256: 0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380
+    steps:
+      - uses: actions/checkout@v7
+      - name: List the crates in Cargo.lock for an offline build
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet aiohttp==3.10.11 tomlkit==0.13.3
+          generator="$RUNNER_TEMP/flatpak-cargo-generator.py"
+          curl -fsSL -o "$generator" \
+            "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/$GENERATOR_COMMIT/cargo/flatpak-cargo-generator.py"
+          echo "$GENERATOR_SHA256  $generator" | sha256sum --check
+          "$RUNNER_TEMP/venv/bin/python" -I "$generator" Cargo.lock -o cargo-sources.json
+          echo "$(grep -c '"type": "archive"' cargo-sources.json) crates"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak-cargo-sources
+          path: cargo-sources.json
+          if-no-files-found: error
+          retention-days: 1
+
+  flatpak:
+    name: Flatpak
+    needs: [version, flatpak-sources]
+    runs-on: ubuntu-24.04
+    env:
+      BUNDLE: Irys-Player-${{ needs.version.outputs.version }}-x86_64.flatpak
+      MANIFEST: packaging/flatpak/io.github.danindu05.IrysPlayer.yml
+    steps:
+      # The SDK, the libraries built for libmpv and a release build of Irys
+      # need more room than the runner has free, so remove toolchains this
+      # job does not use. (Building in Flathub's container image left no way
+      # to do that, as the image is unpacked before the first step.)
+      - name: Make room on the runner
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: flatpak-cargo-sources
+          path: packaging/flatpak
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          # With the packages Ubuntu recommends for it: flatpak-builder
+          # strips each module with elfutils' eu-strip and fails without it.
+          sudo apt-get install -y flatpak flatpak-builder
+          eu-strip --version
+          # Ubuntu 24.04 can keep programs from making the user namespaces
+          # that bubblewrap runs each build step in.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --version
+      - name: Build
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse \
+            --force-clean --repo=repo flatpak_app "$MANIFEST"
+          df -h /
+      - name: Bundle
+        run: |
+          flatpak build-bundle repo "$BUNDLE" io.github.danindu05.IrysPlayer \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Check the build
+        run: |
+          ls -l "$BUNDLE"
+          run() { flatpak-builder --run flatpak_app "$MANIFEST" "$@"; }
+          run irys --version
+          run sh -c 'ls /app/lib/*.so*'
+          if run ldd /app/lib/libmpv.so.2 | grep 'not found'; then exit 1; fi
+          # The license texts of Irys, the crates and every library built here.
+          licenses=/app/share/licenses/io.github.danindu05.IrysPlayer
+          run find "$licenses" -type f
+          for file in irys/LICENSE irys/rust-crates.txt libass/COPYING uchardet/COPYING libplacebo/LICENSE \
+              ffmpeg/LICENSE.md libXpresent/COPYING libmpv/LICENSE.GPL; do
+            run test -s "$licenses/$file"
+          done
+          # Load the bundled libmpv as Irys would, and ask for its API version.
+          run python3 -I -c 'import ctypes
+          mpv = ctypes.CDLL("libmpv.so.2")
+          version = mpv.mpv_client_api_version()
+          print(f"libmpv client API {version >> 16}.{version & 0xffff}")'
+          # libmpv carries the list of features its build turned on. Handing
+          # VA-API frames to OpenGL has no build switch, so look for it here,
+          # along with the rest hardware decoding needs.
+          run python3 -I -c 'import re, sys
+          data = open("/app/lib/libmpv.so.2", "rb").read()
+          chunks = re.findall(rb"[a-z0-9.-]+(?: [a-z0-9.-]+){20,}", data)
+          lists = [chunk.decode().split() for chunk in chunks]
+          lists = [words for words in lists if {"ffmpeg", "libass", "libplacebo"} <= set(words)]
+          if len(lists) != 1:
+              sys.exit(f"Found {len(lists)} feature lists in libmpv, not one")
+          print("mpv features:", *lists[0])
+          needed = {"dmabuf-interop-gl", "vaapi", "vaapi-x11", "vaapi-wayland", "cuda-hwaccel", "cuda-interop", "egl", "gl", "x11", "wayland", "pulse", "uchardet"}
+          missing = sorted(needed - set(lists[0]))
+          if missing:
+              sys.exit("libmpv was built without " + " ".join(missing))'
+      - run: mkdir -p dist && mv "$BUNDLE" dist/
+      - name: Collect the sources of the libraries in the bundle
+        run: packaging/flatpak/collect-sources.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak-packages
+          path: dist/*.flatpak
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-flatpak
+          path: dist/*-flatpak-sources.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  checksums:
+    name: Checksums
+    needs: [linux, windows, flatpak, source]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          pattern: "*-packages"
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          path: sources
+          pattern: "source-*"
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        run: |
+          # One list for every file of the release, with the names alone.
+          (cd packages && sha256sum -- *) > SHA256SUMS
+          (cd sources && sha256sum -- *) >> SHA256SUMS
+          cat SHA256SUMS
+          cp SHA256SUMS packages/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packages/
+          if-no-files-found: error
+      # A tagged release keeps its own copy of the sources.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sources
+          path: sources/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [version, checksums]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      - uses: actions/download-artifact@v8
+        with:
+          name: sources
+          path: sources
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" packages/* sources/* \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Irys Player $VERSION" \
+            --notes "Draft: describe the release before publishing it. The Windows builds are not code-signed, so Windows may warn before running them. The Flatpak bundle installs with flatpak install --user and takes the freedesktop runtime from Flathub. Verify downloads with SHA256SUMS. The sources of the packages are attached: the -source archive holds Irys and the Rust crates it builds with, and the -windows-sources, -flatpak-sources and -appimage-sources archives hold the libraries in the Windows packages, the Flatpak and the AppImage."

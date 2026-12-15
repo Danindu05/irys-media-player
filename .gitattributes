@@ -1,0 +1,3 @@
+# Windows tools build and edit the installer script: give it Windows line
+# endings in every checkout.
+*.iss text eol=crlf

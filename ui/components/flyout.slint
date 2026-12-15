@@ -1,0 +1,382 @@
+// Pieces for the flyouts that open from the player controls. They sit over
+// the video, so they always use the dark overlay colours.
+
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Shell } from "../globals.slint";
+
+// Slint focuses nothing in a popup it opens. A flyout opened from the
+// keyboard calls `opened-by-keyboard()` once it shows, and its selected
+// entry takes the focus.
+export global FlyoutFocus {
+    out property <int> request;
+    public function opened-by-keyboard() {
+        self.request += 1;
+    }
+}
+
+export component FlyoutPanel inherits Rectangle {
+    in property <length> panel-width: 300px;
+    width: root.panel-width;
+    background: Theme.overlay-panel;
+    border-radius: Theme.radius-large;
+    border-width: 1px;
+    border-color: #FFFFFF1F;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000099;
+
+    VerticalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        @children
+    }
+}
+
+export component FlyoutHeader inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 8px;
+    padding-bottom: 6px;
+
+    Text {
+        text: root.text;
+        color: Theme.overlay-text-secondary;
+        font-size: Theme.font-caption;
+        font-weight: Theme.weight-semibold;
+        overflow: elide;
+    }
+}
+
+export component FlyoutDivider inherits Rectangle {
+    height: 9px;
+    Rectangle {
+        height: 1px;
+        background: #FFFFFF1A;
+    }
+}
+
+// A row that can be clicked. `checked` shows a check mark at the start.
+export component FlyoutRow inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <string> trailing;
+    in property <image> icon;
+    in property <bool> checked;
+    in property <bool> checkable;
+    in property <bool> enabled: true;
+    // Where the focus goes when the flyout opens from the keyboard.
+    in property <bool> start: root.checked;
+    callback clicked();
+
+    property <bool> has-icon: root.icon.width > 0;
+    property <int> focus-request: FlyoutFocus.request;
+
+    changed focus-request => {
+        if (root.start && root.enabled) {
+            focus.focus();
+            root.ensure-visible(ScrollBehavior.instant);
+        }
+    }
+
+    min-height: root.detail == "" ? 36px : 48px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    Rectangle {
+        x: 4px;
+        width: parent.width - 8px;
+        border-radius: Theme.radius-small;
+        background: !root.enabled ? transparent : touch.pressed ? Theme.overlay-pressed : touch.has-hover ? Theme.overlay-hover : transparent;
+        animate background { duration: Theme.fast; }
+    }
+
+    // Selection marker, as in Windows list flyouts.
+    if root.checked: Rectangle {
+        x: 6px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: Theme.accent-hover;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 12px;
+
+        if root.checkable: VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.checkmark;
+                width: 16px;
+                height: 16px;
+                colorize: Theme.accent-hover;
+                opacity: root.checked ? 1 : 0;
+            }
+        }
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 18px;
+                height: 18px;
+                colorize: root.enabled ? Theme.overlay-text : #FFFFFF59;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.text;
+                color: root.enabled ? Theme.overlay-text : #FFFFFF59;
+                font-size: Theme.font-body;
+                font-weight: root.checked ? Theme.weight-semibold : Theme.weight-regular;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: Theme.overlay-text-secondary;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
+        }
+        if root.trailing != "": Text {
+            text: root.trailing;
+            color: Theme.overlay-text-secondary;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                root.ensure-visible(ScrollBehavior.instant);
+            }
+        }
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            if (event.text == Key.DownArrow || event.text == Key.UpArrow) {
+                Shell.move-focus(event.text == Key.DownArrow);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        x: 4px;
+        width: parent.width - 8px;
+        visible: focus.has-focus;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: Theme.radius-small;
+    }
+}
+
+component StepButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? Theme.overlay-pressed : touch.has-hover ? Theme.overlay-hover : #FFFFFF0F;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Image {
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        colorize: Theme.overlay-text;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            if (event.text == Key.DownArrow || event.text == Key.RightArrow) {
+                Shell.move-focus(true);
+                return accept;
+            }
+            if (event.text == Key.UpArrow || event.text == Key.LeftArrow) {
+                Shell.move-focus(false);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        visible: focus.has-focus;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius;
+    }
+}
+
+// "Label   [-] value [+]", for delays and sizes.
+export component FlyoutStepper inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> value;
+    in property <string> reset-label;
+    callback decrease();
+    callback increase();
+
+    padding-left: 16px;
+    padding-right: 12px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    spacing: 6px;
+    height: 44px;
+
+    Text {
+        text: root.text;
+        color: Theme.overlay-text;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+    VerticalLayout {
+        alignment: center;
+        StepButton {
+            icon: Icons.subtract;
+            label: "Decrease " + root.text;
+            clicked => {
+                root.decrease();
+            }
+        }
+    }
+    Text {
+        text: root.value;
+        min-width: 64px;
+        color: Theme.overlay-text;
+        font-size: Theme.font-small;
+        font-weight: Theme.weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        StepButton {
+            icon: Icons.add;
+            label: "Increase " + root.text;
+            clicked => {
+                root.increase();
+            }
+        }
+    }
+}
+
+// A small selectable pill, for choices such as the aspect ratio.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    // Where the focus goes when the flyout opens from the keyboard.
+    in property <bool> start: root.selected;
+    callback clicked();
+
+    property <int> focus-request: FlyoutFocus.request;
+    changed focus-request => {
+        if (root.start) {
+            focus.focus();
+        }
+    }
+
+    height: 30px;
+    min-width: label.preferred-width + 20px;
+    horizontal-stretch: 0;
+    border-radius: 15px;
+    background: root.selected ? Theme.accent : touch.pressed ? Theme.overlay-pressed : touch.has-hover ? Theme.overlay-hover : #FFFFFF12;
+    animate background { duration: Theme.fast; }
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    label := Text {
+        text: root.text;
+        color: root.selected ? Theme.on-accent : Theme.overlay-text;
+        font-size: Theme.font-small;
+        font-weight: Theme.weight-medium;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            if (event.text == Key.DownArrow || event.text == Key.RightArrow) {
+                Shell.move-focus(true);
+                return accept;
+            }
+            if (event.text == Key.UpArrow || event.text == Key.LeftArrow) {
+                Shell.move-focus(false);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // Outside the chip, so that it shows on the selected chip's accent fill.
+    Rectangle {
+        visible: focus.has-focus;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: self.height / 2;
+    }
+}

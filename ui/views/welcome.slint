@@ -1,0 +1,430 @@
+// The start screen: open actions and recently played media.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Shell, RecentItem } from "../globals.slint";
+import { IconButton, Button } from "../components/basics.slint";
+
+// An entry of the recent list. The list is one stop for Tab, at the
+// `current` row; Up, Down, Home and End move along it.
+component RecentRow inherits Rectangle {
+    in property <RecentItem> item;
+    in property <int> index;
+    in property <int> last-index;
+    in property <bool> current;
+    // A row of the list has the keyboard focus. It stays set when the list
+    // is rebuilt under the focused row, as removing an entry does: Slint
+    // then leaves the focus nowhere, and the new current row takes it.
+    in property <bool> list-focused;
+    callback open();
+    callback remove();
+    callback move-to(index: int);
+    callback focus-change(gained: bool);
+
+    // Set while the row has the focus, also while another window or a popup
+    // has it for a moment.
+    property <bool> holds-focus;
+    property <bool> take-focus: root.current && root.list-focused && !root.holds-focus;
+
+    changed take-focus => {
+        if (self.take-focus) {
+            focus.focus();
+            root.ensure-visible(ScrollBehavior.instant);
+        }
+    }
+    init => {
+        if (root.take-focus) {
+            focus.focus();
+        }
+    }
+
+    height: 60px;
+    border-radius: Theme.radius-large;
+    background: touch.pressed ? Theme.pressed-fill : touch.has-hover ? Theme.hover-fill : transparent;
+    animate background { duration: Theme.fast; }
+
+    accessible-role: list-item;
+    accessible-label: root.item.title;
+    accessible-description: root.item.detail;
+    accessible-action-default => {
+        root.open();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.open();
+        }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            spacing: 14px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: Theme.radius-large;
+                    background: Theme.accent-subtle;
+                    Image {
+                        source: Icons.play;
+                        width: 18px;
+                        height: 18px;
+                        colorize: Theme.accent-hover;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: root.item.title;
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    font-weight: Theme.weight-medium;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    if root.item.progress >= 0: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 72px;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: Theme.border;
+                            Rectangle {
+                                x: 0;
+                                width: Math.clamp(root.item.progress, 0, 1) * parent.width;
+                                border-radius: parent.border-radius;
+                                background: Theme.accent;
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.item.detail;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-caption;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 32px;
+                    icon-size: Theme.icon-small;
+                    icon: Icons.dismiss;
+                    tooltip: "Remove from recent";
+                    on-video: false;
+                    opacity: touch.has-hover ? 1 : 0;
+                    enabled: touch.has-hover;
+                    clicked => {
+                        root.remove();
+                    }
+                }
+            }
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: root.current;
+        focus-gained(reason) => {
+            root.holds-focus = true;
+            root.focus-change(true);
+            if (reason == FocusReason.tab-navigation) {
+                root.ensure-visible(ScrollBehavior.instant);
+            }
+        }
+        focus-lost(reason) => {
+            if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
+                root.holds-focus = false;
+                root.focus-change(false);
+            }
+        }
+        key-pressed(event) => {
+            if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
+                return reject;
+            }
+            if (event.text == " " || event.text == "\n") {
+                root.open();
+                return accept;
+            }
+            if (event.text == Key.Delete) {
+                root.remove();
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.move-to(root.index - 1);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.move-to(root.index + 1);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.move-to(0);
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.move-to(root.last-index);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        visible: focus.has-focus;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius;
+    }
+}
+
+export component WelcomeView inherits Rectangle {
+    // Height taken by the title bar drawn on top of this view.
+    in property <length> top-inset;
+
+    property <bool> roomy: root.height > 600px;
+    property <bool> has-recent: Shell.show-recent && Shell.recent.length > 0;
+    property <length> column-width: Math.min(720px, root.width - 48px);
+
+    // The recent row Tab stops at; see RecentRow.
+    property <int> current-row;
+    property <int> last-row: Shell.recent.length - 1;
+    property <bool> list-focused;
+    property <bool> clear-focused;
+
+    // Emptying the list takes the focused row or Clear button with it, and
+    // Slint would leave the focus nowhere.
+    changed has-recent => {
+        if (!self.has-recent && (self.list-focused || self.clear-focused)) {
+            self.list-focused = false;
+            self.clear-focused = false;
+            open-file.focus();
+        }
+    }
+
+    background: Theme.background;
+
+    // A soft glow behind the logo.
+    Rectangle {
+        y: root.top-inset - 220px;
+        x: (parent.width - self.width) / 2;
+        width: 900px;
+        height: 640px;
+        background: @radial-gradient(circle, Theme.accent.with-alpha(Theme.dark ? 0.14 : 0.10) 0%, transparent 70%);
+    }
+
+    // Positioned explicitly so the window's size constraints don't depend
+    // on content that itself depends on the window's height.
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        padding-top: root.top-inset + (root.roomy ? 48px : 16px);
+        padding-bottom: 24px;
+        spacing: 0;
+
+        // Logo, name and tagline.
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+
+            if root.roomy: HorizontalLayout {
+                alignment: center;
+                padding-bottom: 10px;
+                Image {
+                    source: Icons.logo;
+                    width: 88px;
+                    height: 88px;
+                    accessible-role: image;
+                    accessible-label: "Irys Player logo";
+                }
+            }
+            Text {
+                text: "Irys Player";
+                color: Theme.text;
+                font-size: root.roomy ? Theme.font-display : 24px;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                accessible-role: text;
+            }
+            Text {
+                text: "Cinema. Simplified.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-subtitle;
+                horizontal-alignment: center;
+            }
+        }
+
+        Rectangle {
+            height: root.roomy ? 28px : 16px;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+
+            open-file := Button {
+                text: "Open file";
+                icon: Icons.document;
+                primary: true;
+                clicked => {
+                    Shell.open-files();
+                }
+            }
+            Button {
+                text: "Open folder";
+                icon: Icons.folder-open;
+                clicked => {
+                    Shell.open-folder();
+                }
+            }
+            Button {
+                text: "Open URL";
+                icon: Icons.link;
+                clicked => {
+                    Shell.show-url-dialog();
+                }
+            }
+        }
+
+        Rectangle {
+            height: 12px;
+        }
+
+        Text {
+            text: (Shell.drops-supported ? "Or drop videos, music or subtitles here  ·  " : "") + Shell.key-open + " to open";
+            color: Theme.text-muted;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+        }
+
+        Rectangle {
+            height: root.roomy ? 36px : 20px;
+        }
+
+        if root.has-recent: HorizontalLayout {
+            alignment: center;
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                width: root.column-width;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    Text {
+                        text: "Recent";
+                        color: Theme.text;
+                        font-size: Theme.font-subtitle;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    clear := Rectangle {
+                        width: clear-label.preferred-width + 20px;
+                        height: 30px;
+                        border-radius: Theme.radius;
+                        background: clear-touch.has-hover ? Theme.hover-fill : transparent;
+                        accessible-role: button;
+                        accessible-label: "Clear recent";
+                        accessible-action-default => {
+                            Shell.clear-recent();
+                        }
+                        clear-label := Text {
+                            text: "Clear";
+                            color: Theme.accent-hover;
+                            font-size: Theme.font-small;
+                        }
+                        clear-touch := TouchArea {
+                            clicked => {
+                                Shell.clear-recent();
+                            }
+                        }
+                        clear-focus := FocusScope {
+                            focus-on-click: false;
+                            focus-gained => {
+                                root.clear-focused = true;
+                            }
+                            focus-lost(reason) => {
+                                if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
+                                    root.clear-focused = false;
+                                }
+                            }
+                            key-pressed(event) => {
+                                if (event.text == " " || event.text == "\n") {
+                                    Shell.clear-recent();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+                        Rectangle {
+                            visible: clear-focus.has-focus;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+                            border-radius: parent.border-radius;
+                        }
+                    }
+                }
+
+                // Every row is made, unlike in a ListView, so that the keyboard
+                // reaches the rows scrolled out of sight. There are few.
+                recent-scroll := ScrollView {
+                    vertical-stretch: 1;
+                    min-height: 64px;
+                    content-width: self.visible-width;
+                    content-height: rows.preferred-height;
+                    accessible-role: list;
+
+                    rows := VerticalLayout {
+                        width: recent-scroll.visible-width;
+
+                        for item[index] in Shell.recent: RecentRow {
+                            item: item;
+                            index: index;
+                            last-index: root.last-row;
+                            current: index == Math.min(root.current-row, root.last-row);
+                            list-focused: root.list-focused;
+                            open => {
+                                Shell.open-recent(index);
+                            }
+                            remove => {
+                                // Keep the keyboard on the same entry.
+                                if (index < root.current-row) {
+                                    root.current-row -= 1;
+                                }
+                                Shell.remove-recent(index);
+                            }
+                            move-to(row) => {
+                                root.current-row = Math.clamp(row, 0, root.last-row);
+                            }
+                            focus-change(gained) => {
+                                root.list-focused = gained;
+                                if (gained) {
+                                    root.current-row = index;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !root.has-recent: Rectangle {
+            vertical-stretch: 1;
+        }
+    }
+}

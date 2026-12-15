@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
+
+# A newer push makes an older run of the same branch pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: Format and desktop files
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+      - name: Validate the desktop entry and AppStream metadata
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream
+          desktop-file-validate data/*.desktop
+          appstreamcli validate --no-net data/*.metainfo.xml
+      # The packages ship the license texts of the crates: this fails when a
+      # crate has none and there is no standard text for its license.
+      - name: Write the license texts of the crates
+        run: |
+          cargo fetch --locked
+          for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            packaging/crate-licenses.py "$RUNNER_TEMP/rust-crates-$target.txt" "$target"
+          done
+
+  libmpv:
+    name: libmpv for Windows
+    uses: ./.github/workflows/libmpv.yml
+    with:
+      cache: true
+
+  check:
+    name: ${{ matrix.name }}
+    needs: libmpv
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies and libmpv
+        if: runner.os == 'Linux'
+        # libmpv is loaded at run time; the tests that play media skip
+        # themselves without it.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libmpv2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      # With the libmpv that Irys ships, the tests that play media run on
+      # Windows too instead of skipping themselves.
+      - if: runner.os == 'Windows'
+        uses: actions/download-artifact@v8
+        with:
+          name: libmpv-windows
+          path: ${{ runner.temp }}/libmpv
+      - name: Use that libmpv
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"IRYS_LIBMPV=$env:RUNNER_TEMP\libmpv\libmpv-2.dll" >> $env:GITHUB_ENV'
+      - run: cargo test --locked

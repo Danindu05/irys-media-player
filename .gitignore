@@ -1,0 +1,32 @@
+# Build output
+/target/
+/dist/
+
+# Packaging scratch space
+/packaging/linux/appimage/AppDir/
+/packaging/windows/build/
+*.AppImage
+*.deb
+*.flatpak
+
+# Windows runtime libraries fetched for local development
+/vendor/
+
+# Editors and OS clutter
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Local test media
+/samples/
+
+# Flatpak builds
+/packaging/flatpak/cargo-sources.json
+/.flatpak-builder/
+/flatpak_app/
+/repo/
+
+# Packages downloaded for testing on other machines.
+/output/

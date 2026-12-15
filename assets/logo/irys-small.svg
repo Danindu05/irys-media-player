@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Irys Player</title>
+  <circle cx="128" cy="128" r="126.0" fill="#0B1018"/>
+  <g stroke="#0B1018" stroke-width="12.0" stroke-linejoin="round">
+    <path d="M163.22 67.00 L92.78 67.00 L22.34 67.00 A122.00 122.00 0 0 1 128.00 6.00 Z" fill="#7BB4FA"/>
+    <path d="M198.44 128.00 L163.22 67.00 L128.00 6.00 A122.00 122.00 0 0 1 233.66 67.00 Z" fill="#598FEE"/>
+    <path d="M163.22 189.00 L198.44 128.00 L233.66 67.00 A122.00 122.00 0 0 1 233.66 189.00 Z" fill="#2B5DDD"/>
+    <path d="M92.78 189.00 L163.22 189.00 L233.66 189.00 A122.00 122.00 0 0 1 128.00 250.00 Z" fill="#1F50D9"/>
+    <path d="M57.56 128.00 L92.78 189.00 L128.00 250.00 A122.00 122.00 0 0 1 22.34 189.00 Z" fill="#4175E5"/>
+    <path d="M92.78 67.00 L57.56 128.00 L22.34 189.00 A122.00 122.00 0 0 1 22.34 67.00 Z" fill="#6FA7F6"/>
+  </g>
+  <path d="M181.68 128.00 L108.48 85.74 L108.48 170.26 Z" fill="#F8FAFC" stroke="#F8FAFC" stroke-width="16" stroke-linejoin="round"/>
+</svg>

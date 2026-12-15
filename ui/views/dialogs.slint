@@ -1,0 +1,320 @@
+// Modal dialogs drawn inside the main window.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Shell, InfoSection } from "../globals.slint";
+import { IconButton, Button, TextField } from "../components/basics.slint";
+
+component DialogCard inherits Rectangle {
+    background: Theme.elevated;
+    border-radius: Theme.radius-dialog;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 32px;
+    drop-shadow-offset-y: 12px;
+    drop-shadow-color: #00000080;
+    accessible-role: groupbox;
+}
+
+// Keeps Tab inside a dialog, as in any modal dialog. One goes before the
+// dialog's first control and one after its last: when Tab or Shift+Tab
+// reaches one, `reached` sends the focus on from the other end.
+component FocusFence inherits FocusScope {
+    callback reached();
+
+    width: 0px;
+    height: 0px;
+    focus-on-click: false;
+    focus-gained(reason) => {
+        if (reason == FocusReason.tab-navigation) {
+            root.reached();
+        }
+    }
+}
+
+export component UrlDialog inherits Rectangle {
+    background: Theme.scrim;
+
+    // Swallow clicks so they don't reach the video.
+    TouchArea { }
+
+    card := DialogCard {
+        width: Math.min(540px, root.width - 32px);
+        height: layout.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: Math.max((root.height - self.height) / 2 - 40px, 16px);
+        accessible-label: "Open URL";
+
+        // Shift+Tab on the first control goes round to the last.
+        url-start := FocusFence {
+            reached => {
+                url-end.focus();
+                Shell.move-focus(false);
+            }
+        }
+
+        layout := VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+
+            Text {
+                text: "Open URL";
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: Theme.weight-semibold;
+            }
+            Text {
+                text: "Play a stream or a file on the network. Supported: http, https, rtsp, rtmp, srt, udp and ftp.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            field := TextField {
+                placeholder: "https://example.com/video.mp4";
+                label: "Address";
+                icon: Icons.link;
+                accepted(text) => {
+                    Shell.open-url(text);
+                }
+            }
+            if Shell.url-error != "": Text {
+                text: Shell.url-error;
+                color: Theme.error;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                padding-top: 8px;
+                Button {
+                    text: "Cancel";
+                    clicked => {
+                        Shell.close-url-dialog();
+                    }
+                }
+                Button {
+                    text: "Open";
+                    primary: true;
+                    enabled: field.text != "";
+                    clicked => {
+                        Shell.open-url(field.text);
+                    }
+                }
+            }
+        }
+
+        // Tab on the last control goes round to the first.
+        url-end := FocusFence {
+            reached => {
+                url-start.focus();
+                Shell.move-focus(true);
+            }
+        }
+    }
+
+    init => {
+        field.focus();
+    }
+}
+
+export component MediaInfoDialog inherits Rectangle {
+    background: Theme.scrim;
+
+    // The dialog takes the keyboard when it opens: Tab starts inside it, the
+    // arrow keys scroll it, and Escape and the other shortcuts still reach
+    // the window.
+    init => {
+        body.focus();
+    }
+
+    // New details replace the values, and with them a value that may have
+    // had the keyboard, so the dialog takes it back.
+    property <[InfoSection]> sections: Shell.media-info;
+    changed sections => {
+        if (!close-button.has-focus) {
+            body.focus();
+        }
+    }
+
+    // Moves the details by `delta`, towards the top when it is positive.
+    function scroll-by(delta: length) {
+        scroll.content-y = Math.max(Math.min(scroll.content-y + delta, 0px), Math.min(0px, scroll.visible-height - scroll.content-height));
+    }
+
+    // Scrolls the details for Up, Down, Page Up, Page Down, Home and End,
+    // and tells whether the key was one of them.
+    function scroll-key(event: KeyEvent) -> bool {
+        if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta || event.modifiers.shift) {
+            return false;
+        }
+        if (event.text == Key.UpArrow) {
+            root.scroll-by(40px);
+        } else if (event.text == Key.DownArrow) {
+            root.scroll-by(-40px);
+        } else if (event.text == Key.PageUp) {
+            root.scroll-by(Math.max(40px, scroll.visible-height - 40px));
+        } else if (event.text == Key.PageDown) {
+            root.scroll-by(-Math.max(40px, scroll.visible-height - 40px));
+        } else if (event.text == Key.Home) {
+            scroll.content-y = 0px;
+        } else if (event.text == Key.End) {
+            root.scroll-by(-scroll.content-height);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    TouchArea {
+        clicked => {
+            Shell.close-media-info();
+        }
+    }
+
+    DialogCard {
+        width: Math.min(640px, root.width - 32px);
+        height: Math.min(Math.max(content.preferred-height + 72px, 200px), root.height - 48px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        accessible-label: "Media information";
+
+        // Shift+Tab on the close button goes round to the last value.
+        info-start := FocusFence {
+            reached => {
+                info-end.focus();
+                Shell.move-focus(false);
+            }
+        }
+
+        // Clicks inside the card must not close it.
+        TouchArea { }
+
+        VerticalLayout {
+            HorizontalLayout {
+                height: 64px;
+                padding-left: 24px;
+                padding-right: 12px;
+                Text {
+                    text: "Media information";
+                    color: Theme.text;
+                    font-size: Theme.font-title;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    close-button := IconButton {
+                        size: 36px;
+                        icon-size: Theme.icon-small;
+                        icon: Icons.dismiss;
+                        tooltip: "Close";
+                        shortcut: "Esc";
+                        tooltip-below: true;
+                        on-video: false;
+                        clicked => {
+                            Shell.close-media-info();
+                        }
+                    }
+                }
+            }
+
+            body := FocusScope {
+                vertical-stretch: 1;
+                focus-on-click: false;
+                // It holds the keyboard when the dialog opens, to scroll,
+                // but shows no ring, so Tab passes it by.
+                focus-on-tab-navigation: false;
+                key-pressed(event) => {
+                    if (root.scroll-key(event)) {
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                scroll := ScrollView {
+                    content := VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-bottom: 24px;
+                        spacing: 18px;
+
+                        if Shell.media-info.length == 0: Text {
+                            text: "Collecting information…";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-small;
+                        }
+
+                        for section in Shell.media-info: VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: section.title;
+                                color: Theme.accent-hover;
+                                font-size: Theme.font-small;
+                                font-weight: Theme.weight-semibold;
+                            }
+                            for row in section.rows: Rectangle {
+                                HorizontalLayout {
+                                    spacing: 16px;
+                                    Text {
+                                        text: row.label;
+                                        width: 150px;
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-small;
+                                        wrap: word-wrap;
+                                    }
+                                    value := TextInput {
+                                        text: row.value;
+                                        read-only: true;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                        color: Theme.text;
+                                        font-size: Theme.font-small;
+                                        selection-background-color: Theme.accent.with-alpha(0.4);
+                                        accessible-role: text;
+                                        accessible-label: row.label;
+                                        // Tab stops at each value, to select and copy it.
+                                        // Home and End stay in the value.
+                                        key-pressed(event) => {
+                                            if (event.text != Key.Home && event.text != Key.End) {
+                                                if (root.scroll-key(event)) {
+                                                    return accept;
+                                                }
+                                            }
+                                            return reject;
+                                        }
+                                    }
+                                }
+
+                                // Marks the value that has the keyboard, and
+                                // scrolls it into view with the whole mark.
+                                if value.has-focus: Rectangle {
+                                    init => {
+                                        self.ensure-visible(ScrollBehavior.instant);
+                                    }
+                                    x: -8px;
+                                    y: -3px;
+                                    width: parent.width + 16px;
+                                    height: parent.height + 6px;
+                                    border-width: 2px;
+                                    border-color: Theme.accent;
+                                    border-radius: Theme.radius-small;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tab on the last value goes round to the close button.
+        info-end := FocusFence {
+            reached => {
+                info-start.focus();
+                Shell.move-focus(true);
+            }
+        }
+    }
+}
