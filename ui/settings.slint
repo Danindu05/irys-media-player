@@ -1,0 +1,1056 @@
+// The settings window. Rust fills `Prefs.rows` for the selected section and
+// applies every change immediately.
+
+import { ScrollView, Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Button, Switch, Slider, TextField } from "components/basics.slint";
+
+export struct SettingSection {
+    title: string,
+    icon: image,
+}
+
+// One row of a settings page. `kind` selects the control on the right:
+// header, hero, switch, choice, slider, text, swatches, button, shortcut, info.
+export struct SettingRow {
+    kind: string,
+    key: string,
+    label: string,
+    detail: string,
+    enabled: bool,
+    checked: bool,
+    options: [string],
+    swatches: [color],
+    index: int,
+    value: float,
+    minimum: float,
+    maximum: float,
+    step: float,
+    text: string,
+    placeholder: string,
+}
+
+export global Prefs {
+    in property <[SettingSection]> sections;
+    in property <int> current;
+    in property <string> title;
+    in property <[SettingRow]> rows;
+    // Key of the shortcut row waiting for a key press.
+    in property <string> recording;
+    in property <string> notice;
+
+    callback select(index: int);
+    callback set-bool(key: string, value: bool);
+    callback set-choice(key: string, index: int);
+    callback set-number(key: string, value: float);
+    callback set-text(key: string, value: string);
+    // Text typed into a field but not applied yet; applied when the
+    // section changes or the window closes.
+    callback draft(key: string, value: string);
+    callback press(key: string);
+    callback record(key: string);
+    // Returns true when the key was used for the shortcut being recorded.
+    callback key-pressed(text: string, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool;
+    callback close();
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    // The list has the keyboard and this is its section.
+    in property <bool> focused;
+    callback clicked();
+
+    height: 40px;
+    border-radius: Theme.radius;
+    background: root.selected ? Theme.selected-fill : touch.pressed ? Theme.pressed-fill : touch.has-hover ? Theme.hover-fill : transparent;
+    animate background { duration: Theme.fast; }
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Rectangle {
+        x: 0;
+        width: 3px;
+        height: root.selected ? 16px : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        animate height { duration: Theme.normal; easing: ease-out; }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 18px;
+                height: 18px;
+                colorize: root.selected ? Theme.accent : Theme.text-secondary;
+            }
+        }
+
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: root.selected ? Theme.weight-semibold : Theme.weight-regular;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    // Inside the item: the items sit too close for a ring around them.
+    Rectangle {
+        visible: root.focused;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius;
+    }
+}
+
+// A drop-down list of options. With the keyboard, Up and Down pick the
+// option before or after, as on Windows; Space, Enter, F4 or Alt+Down open
+// the list.
+component ChoiceBox inherits Rectangle {
+    in property <[string]> options;
+    in property <int> index;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback selected(index: int);
+    // Keyboard focus came (true) or went (false).
+    callback focus-change(bool);
+
+    property <length> item-height: 34px;
+    // The option the keyboard or the pointer is on in the open list.
+    property <int> highlight;
+    // Counts the openings, so the open list can take the keyboard.
+    property <int> openings;
+
+    function open() {
+        root.highlight = Math.max(root.index, 0);
+        popup.show();
+        root.openings += 1;
+    }
+
+    function pick(index: int) {
+        if (index >= 0 && index < root.options.length && index != root.index) {
+            root.selected(index);
+        }
+    }
+
+    height: 34px;
+    border-radius: Theme.radius;
+    background: !root.enabled ? transparent : touch.pressed ? Theme.pressed-fill : touch.has-hover ? Theme.hover-fill : Theme.dark ? #FFFFFF0D : #FFFFFF;
+    border-width: 1px;
+    border-color: popup.is-open ? Theme.accent : Theme.border;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.options[root.index];
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: popup.is-open;
+    accessible-action-default => {
+        root.open();
+    }
+    accessible-action-expand => {
+        root.open();
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        Text {
+            text: root.options[root.index];
+            vertical-alignment: center;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-body;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.chevron-down;
+                width: 14px;
+                height: 14px;
+                colorize: root.enabled ? Theme.text-secondary : Theme.text-muted;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.open();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained => {
+            root.focus-change(true);
+        }
+        focus-lost => {
+            root.focus-change(false);
+        }
+        key-pressed(event) => {
+            if (event.modifiers.control || event.modifiers.meta || event.modifiers.shift) {
+                return reject;
+            }
+            if (event.modifiers.alt) {
+                if (event.text == Key.DownArrow) {
+                    root.open();
+                    return accept;
+                }
+                return reject;
+            }
+            if (event.text == " " || event.text == "\n" || event.text == Key.F4) {
+                root.open();
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.pick(root.index - 1);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.pick(root.index + 1);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.pick(0);
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.pick(root.options.length - 1);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        visible: focus.has-focus;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius + 3px;
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: Math.min(root.options.length, 8) * root.item-height + 10px;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+
+        Rectangle {
+            background: Theme.elevated;
+            border-radius: Theme.radius-large;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Theme.shadow;
+            clip: true;
+
+            // Takes the keyboard whenever the list opens, also from a
+            // click, so that Escape closes the list and not the window.
+            list-keys := FocusScope {
+                property <int> openings: root.openings;
+                changed openings => {
+                    self.focus();
+                    self.reveal(root.highlight);
+                }
+
+                accessible-role: list;
+                accessible-label: root.label;
+                accessible-delegate-focus: root.highlight;
+
+                // Scroll the list so that option `index` shows.
+                function reveal(index: int) {
+                    let top = index * root.item-height;
+                    let bottom = top + root.item-height;
+                    if (top < -scroller.content-y) {
+                        scroller.content-y = -top;
+                    } else if (bottom > scroller.visible-height - scroller.content-y) {
+                        scroller.content-y = scroller.visible-height - bottom;
+                    }
+                }
+
+                function move-to(index: int) {
+                    root.highlight = Math.clamp(index, 0, root.options.length - 1);
+                    self.reveal(root.highlight);
+                }
+
+                key-pressed(event) => {
+                    if (event.text == Key.Tab || event.text == Key.Backtab || (event.modifiers.alt && event.text == Key.UpArrow)) {
+                        popup.close();
+                        return accept;
+                    }
+                    if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
+                        return reject;
+                    }
+                    if (event.text == " " || event.text == "\n") {
+                        root.pick(root.highlight);
+                        popup.close();
+                        return accept;
+                    }
+                    if (event.text == Key.UpArrow) {
+                        self.move-to(root.highlight - 1);
+                        return accept;
+                    }
+                    if (event.text == Key.DownArrow) {
+                        self.move-to(root.highlight + 1);
+                        return accept;
+                    }
+                    if (event.text == Key.PageUp) {
+                        self.move-to(root.highlight - 7);
+                        return accept;
+                    }
+                    if (event.text == Key.PageDown) {
+                        self.move-to(root.highlight + 7);
+                        return accept;
+                    }
+                    if (event.text == Key.Home) {
+                        self.move-to(0);
+                        return accept;
+                    }
+                    if (event.text == Key.End) {
+                        self.move-to(root.options.length - 1);
+                        return accept;
+                    }
+                    // Escape goes on to Slint, which closes the list.
+                    return reject;
+                }
+
+                scroller := ScrollView {
+                    x: 0;
+                    y: 5px;
+                    width: parent.width;
+                    height: parent.height - 10px;
+                    content-height: rows.preferred-height;
+
+                    rows := VerticalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+
+                        for option[i] in root.options: Rectangle {
+                            height: root.item-height;
+                            border-radius: Theme.radius;
+                            background: item.pressed ? Theme.pressed-fill : i == root.highlight ? Theme.hover-fill : transparent;
+                            accessible-role: list-item;
+                            accessible-label: option;
+                            accessible-item-index: i;
+                            accessible-item-selected: i == root.index;
+                            accessible-action-default => {
+                                root.pick(i);
+                                popup.close();
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        source: Icons.checkmark;
+                                        width: 14px;
+                                        height: 14px;
+                                        colorize: Theme.accent;
+                                        opacity: i == root.index ? 1 : 0;
+                                    }
+                                }
+
+                                Text {
+                                    text: option;
+                                    vertical-alignment: center;
+                                    color: Theme.text;
+                                    font-size: Theme.font-body;
+                                    font-weight: i == root.index ? Theme.weight-semibold : Theme.weight-regular;
+                                    overflow: elide;
+                                }
+                            }
+
+                            item := TouchArea {
+                                // The pointer and the keyboard share one
+                                // highlight, as on Windows.
+                                changed has-hover => {
+                                    if (self.has-hover) {
+                                        root.highlight = i;
+                                    }
+                                }
+                                clicked => {
+                                    root.pick(i);
+                                    popup.close();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Round colour buttons for picking a colour. With the keyboard, the arrow
+// keys pick the colour before or after.
+component Swatches inherits Rectangle {
+    in property <[color]> colors;
+    in property <[string]> names;
+    in property <int> index;
+    in property <string> label;
+    callback selected(index: int);
+    // Keyboard focus came (true) or went (false).
+    callback focus-change(bool);
+
+    // Where the keyboard is: the chosen colour, or the first when the
+    // setting holds a colour that is not offered.
+    property <int> cursor: root.index >= 0 ? root.index : 0;
+
+    function pick(index: int) {
+        if (index >= 0 && index < root.colors.length && index != root.index) {
+            root.selected(index);
+        }
+    }
+
+    width: strip.preferred-width;
+    height: 32px;
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    accessible-delegate-focus: root.cursor;
+
+    strip := HorizontalLayout {
+        spacing: 10px;
+
+        for swatch[i] in root.colors: Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: swatch;
+            border-width: i == root.index ? 2px : 1px;
+            border-color: i == root.index ? Theme.text : touch.has-hover ? Theme.text-secondary : Theme.border;
+            accessible-role: radio-button;
+            accessible-label: root.names[i];
+            accessible-checkable: true;
+            accessible-checked: i == root.index;
+            accessible-action-default => {
+                root.selected(i);
+            }
+
+            Image {
+                visible: i == root.index;
+                source: Icons.checkmark;
+                width: 14px;
+                height: 14px;
+                // Dark mark on light colours, light mark on dark ones.
+                colorize: swatch.to-hsv().value > 0.6 && swatch.to-hsv().saturation < 0.7 ? #0B1018 : #FFFFFF;
+            }
+
+            touch := TouchArea {
+                clicked => {
+                    root.selected(i);
+                }
+            }
+
+            if focus.has-focus && i == root.cursor: Rectangle {
+                x: -4px;
+                y: -4px;
+                width: parent.width + 8px;
+                height: parent.height + 8px;
+                border-radius: self.width / 2;
+                border-width: 2px;
+                border-color: Theme.accent;
+            }
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        focus-gained => {
+            root.focus-change(true);
+        }
+        focus-lost => {
+            root.focus-change(false);
+        }
+        key-pressed(event) => {
+            if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta || event.modifiers.shift) {
+                return reject;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow) {
+                root.pick(root.cursor - 1);
+                return accept;
+            }
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow) {
+                root.pick(root.index < 0 ? 0 : root.cursor + 1);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.pick(0);
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.pick(root.colors.length - 1);
+                return accept;
+            }
+            if (event.text == " " || event.text == "\n") {
+                root.pick(root.cursor);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// The keys bound to an action; click, or press Space or Enter, to record a
+// new one.
+component ShortcutKeys inherits Rectangle {
+    in property <[string]> keys;
+    in property <bool> recording;
+    in property <string> label;
+    callback clicked();
+    // Keyboard focus came (true) or went (false).
+    callback focus-change(bool);
+
+    // The recording was started from the keyboard, so the keyboard comes
+    // back here when it ends. Recording itself listens on the window.
+    property <bool> give-back;
+    changed recording => {
+        if (!root.recording && root.give-back) {
+            root.give-back = false;
+            // Not while another row records: its keys must reach the window.
+            if (Prefs.recording == "") {
+                focus.focus();
+            }
+        }
+    }
+
+    height: 32px;
+    width: Math.max(layout.preferred-width, 96px);
+    border-radius: Theme.radius;
+    background: root.recording ? Theme.accent-subtle : touch.has-hover ? Theme.hover-fill : transparent;
+    border-width: 1px;
+    border-color: root.recording ? Theme.accent : touch.has-hover ? Theme.border : transparent;
+    accessible-role: button;
+    accessible-label: root.recording ? "Press a key" : "Change shortcut for " + root.label;
+    accessible-value: root.keys.length == 0 ? "None" : root.keys[0];
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    layout := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 6px;
+        alignment: end;
+
+        if root.recording: Text {
+            text: "Press a key…";
+            vertical-alignment: center;
+            color: Theme.accent;
+            font-size: Theme.font-small;
+            font-weight: Theme.weight-medium;
+        }
+
+        if !root.recording && root.keys.length == 0: Text {
+            text: "None";
+            vertical-alignment: center;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+        }
+
+        for key in root.keys: Rectangle {
+            visible: !root.recording;
+            width: root.recording ? 0px : key-text.preferred-width + 16px;
+            border-radius: Theme.radius-small;
+            background: Theme.dark ? #FFFFFF14 : #0F172A0D;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            key-text := Text {
+                text: key;
+                color: Theme.text;
+                font-size: Theme.font-caption;
+                font-weight: Theme.weight-medium;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        focus-gained => {
+            root.focus-change(true);
+        }
+        focus-lost => {
+            root.focus-change(false);
+        }
+        key-pressed(event) => {
+            let plain = !(event.modifiers.control || event.modifiers.alt || event.modifiers.meta || event.modifiers.shift);
+            if (plain && !root.recording && (event.text == " " || event.text == "\n")) {
+                root.give-back = true;
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        visible: focus.has-focus && !root.recording;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius + 3px;
+    }
+}
+
+component SettingCard inherits Rectangle {
+    in property <SettingRow> entry;
+    in property <bool> recording;
+
+    property <bool> plain: entry.kind == "header" || entry.kind == "hero";
+    // The read-only value of an info row has the keyboard, to be copied.
+    property <bool> value-focused;
+
+    // Scroll the page to a row whose control takes the keyboard.
+    function reveal(gained: bool) {
+        if (gained) {
+            root.ensure-visible(ScrollBehavior.instant);
+        }
+    }
+
+    min-height: root.plain ? 0px : 60px;
+    background: root.plain ? transparent : Theme.surface;
+    border-radius: Theme.radius-large;
+    border-width: root.plain ? 0px : 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: root.plain ? 2px : 18px;
+        padding-right: root.plain ? 2px : 16px;
+        padding-top: entry.kind == "header" ? 18px : root.plain ? 0px : 10px;
+        padding-bottom: entry.kind == "header" ? 6px : root.plain ? 12px : 10px;
+        spacing: 16px;
+
+        if entry.kind == "hero": VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.logo;
+                width: 56px;
+                height: 56px;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: entry.label;
+                color: entry.enabled ? Theme.text : Theme.text-muted;
+                font-size: entry.kind == "hero" ? Theme.font-title : entry.kind == "header" ? Theme.font-subtitle : Theme.font-body;
+                font-weight: root.plain ? Theme.weight-semibold : Theme.weight-regular;
+                overflow: elide;
+            }
+
+            if entry.detail != "": Text {
+                text: root.recording ? "Press a key, Esc to cancel, Backspace for none" : entry.detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
+        }
+
+        if entry.kind == "switch": VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: entry.checked;
+                enabled: entry.enabled;
+                label: entry.label;
+                toggled(on) => {
+                    Prefs.set-bool(entry.key, on);
+                }
+                focus-change(gained) => {
+                    root.reveal(gained);
+                }
+            }
+        }
+
+        if entry.kind == "choice": VerticalLayout {
+            alignment: center;
+            ChoiceBox {
+                width: 240px;
+                options: entry.options;
+                index: entry.index;
+                enabled: entry.enabled;
+                label: entry.label;
+                selected(index) => {
+                    Prefs.set-choice(entry.key, index);
+                }
+                focus-change(gained) => {
+                    root.reveal(gained);
+                }
+            }
+        }
+
+        if entry.kind == "slider": HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Slider {
+                    width: 200px;
+                    minimum: entry.minimum;
+                    maximum: entry.maximum;
+                    step: entry.step;
+                    value: entry.value;
+                    enabled: entry.enabled;
+                    label: entry.label;
+                    value-changed(value) => {
+                        Prefs.set-number(entry.key, value);
+                    }
+                    focus-change(gained) => {
+                        root.reveal(gained);
+                    }
+                }
+            }
+            Text {
+                width: 64px;
+                text: entry.text;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                color: entry.enabled ? Theme.text-secondary : Theme.text-muted;
+                font-size: Theme.font-small;
+            }
+        }
+
+        if entry.kind == "text": VerticalLayout {
+            alignment: center;
+            TextField {
+                width: 240px;
+                text: entry.text;
+                placeholder: entry.placeholder;
+                label: entry.label;
+                // Typing replaces the binding above, so later changes to
+                // the setting, such as "Reset all", are copied by hand.
+                property <string> stored: entry.text;
+                changed stored => {
+                    self.text = self.stored;
+                }
+                edited(text) => {
+                    Prefs.draft(entry.key, text);
+                }
+                accepted(text) => {
+                    Prefs.set-text(entry.key, text);
+                }
+                changed has-focus => {
+                    root.reveal(self.has-focus);
+                    if (!self.has-focus) {
+                        Prefs.set-text(entry.key, self.text);
+                    }
+                }
+            }
+        }
+
+        if entry.kind == "swatches": VerticalLayout {
+            alignment: center;
+            Swatches {
+                colors: entry.swatches;
+                names: entry.options;
+                index: entry.index;
+                label: entry.label;
+                selected(index) => {
+                    Prefs.set-choice(entry.key, index);
+                }
+                focus-change(gained) => {
+                    root.reveal(gained);
+                }
+            }
+        }
+
+        if entry.kind == "button": VerticalLayout {
+            alignment: center;
+            Button {
+                text: entry.text;
+                clicked => {
+                    Prefs.press(entry.key);
+                }
+                focus-change(gained) => {
+                    root.reveal(gained);
+                }
+            }
+        }
+
+        if entry.kind == "shortcut": VerticalLayout {
+            alignment: center;
+            ShortcutKeys {
+                keys: entry.options;
+                recording: root.recording;
+                label: entry.label;
+                clicked => {
+                    Prefs.record(entry.key);
+                }
+                focus-change(gained) => {
+                    root.reveal(gained);
+                }
+            }
+        }
+
+        if entry.kind == "info": TextInput {
+            horizontal-stretch: 2;
+            text: entry.text;
+            read-only: true;
+            single-line: true;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            color: Theme.text-secondary;
+            selection-background-color: Theme.accent.with-alpha(0.45);
+            font-size: Theme.font-small;
+            changed has-focus => {
+                root.value-focused = self.has-focus;
+                root.reveal(self.has-focus);
+            }
+        }
+    }
+
+    // The value shows only a text cursor, so the whole row is ringed.
+    Rectangle {
+        visible: root.value-focused;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius;
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Settings - Irys Player";
+    icon: @image-url("../assets/logo/png/irys-256.png");
+    preferred-width: 940px;
+    preferred-height: 680px;
+    min-width: 680px;
+    min-height: 460px;
+    background: Theme.background;
+    default-font-size: Theme.font-body;
+    forward-focus: keys;
+
+    property <bool> dark: Theme.dark;
+    changed dark => {
+        Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Take the keyboard while a shortcut is being recorded.
+    property <string> recording: Prefs.recording;
+    changed recording => {
+        if (self.recording != "") {
+            keys.focus();
+        }
+    }
+
+    // Start the keyboard from the top, as in a new window. Called before
+    // the page is rebuilt, so the focus is never left on a removed control.
+    public function reset-focus() {
+        keys.focus();
+    }
+
+    function show-section(index: int) {
+        let target = Math.clamp(index, 0, Prefs.sections.length - 1);
+        if (target != Prefs.current) {
+            Prefs.select(target);
+        }
+    }
+
+    keys := FocusScope {
+        // It holds the keyboard between controls, but Tab passes it by.
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (Prefs.recording != "") {
+                if (Prefs.key-pressed(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.modifiers.meta)) {
+                    return accept;
+                }
+            } else if (event.text == Key.Escape) {
+                Prefs.close();
+                return accept;
+            }
+            return reject;
+        }
+
+        HorizontalLayout {
+            Rectangle {
+                width: 248px;
+                background: Theme.background-alt;
+
+                VerticalLayout {
+                    padding: 12px;
+                    padding-top: 22px;
+                    spacing: 2px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-bottom: 18px;
+                        spacing: 10px;
+
+                        Image {
+                            source: Icons.logo;
+                            width: 26px;
+                            height: 26px;
+                        }
+
+                        Text {
+                            text: "Settings";
+                            vertical-alignment: center;
+                            color: Theme.text;
+                            font-size: Theme.font-title;
+                            font-weight: Theme.weight-semibold;
+                        }
+                    }
+
+                    // One stop for Tab; Up, Down, Home and End move between
+                    // the sections, as in the Windows settings.
+                    nav := FocusScope {
+                        focus-on-click: false;
+                        accessible-role: tab-list;
+                        accessible-label: "Sections";
+                        accessible-delegate-focus: Prefs.current;
+                        key-pressed(event) => {
+                            if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta || event.modifiers.shift) {
+                                return reject;
+                            }
+                            if (event.text == Key.UpArrow) {
+                                root.show-section(Prefs.current - 1);
+                                return accept;
+                            }
+                            if (event.text == Key.DownArrow) {
+                                root.show-section(Prefs.current + 1);
+                                return accept;
+                            }
+                            if (event.text == Key.Home) {
+                                root.show-section(0);
+                                return accept;
+                            }
+                            if (event.text == Key.End) {
+                                root.show-section(Prefs.sections.length - 1);
+                                return accept;
+                            }
+                            return reject;
+                        }
+
+                        VerticalLayout {
+                            spacing: 2px;
+
+                            for section[i] in Prefs.sections: NavItem {
+                                text: section.title;
+                                icon: section.icon;
+                                selected: i == Prefs.current;
+                                focused: self.selected && nav.has-focus;
+                                accessible-item-index: i;
+                                clicked => {
+                                    // The page is rebuilt, so the keyboard
+                                    // must not stay on one of its controls.
+                                    if (!nav.has-focus) {
+                                        keys.focus();
+                                    }
+                                    root.show-section(i);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+
+                scroll := ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.visible-width;
+                    content-height: page.preferred-height;
+
+                    page := VerticalLayout {
+                        width: Math.min(scroll.visible-width, 860px);
+                        padding-left: 32px;
+                        padding-right: 32px;
+                        padding-top: 26px;
+                        padding-bottom: 32px;
+                        spacing: 4px;
+
+                        Text {
+                            text: Prefs.title;
+                            color: Theme.text;
+                            font-size: 26px;
+                            font-weight: Theme.weight-semibold;
+                        }
+
+                        Rectangle {
+                            height: 14px;
+                        }
+
+                        for item in Prefs.rows: SettingCard {
+                            entry: item;
+                            recording: Prefs.recording != "" && Prefs.recording == item.key;
+                        }
+                    }
+                }
+
+                // Short confirmations such as "History cleared".
+                Rectangle {
+                    visible: Prefs.notice != "";
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - 20px;
+                    width: notice.preferred-width + 32px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    drop-shadow-blur: 12px;
+                    drop-shadow-color: Theme.shadow;
+
+                    notice := Text {
+                        text: Prefs.notice;
+                        color: Theme.text;
+                        font-size: Theme.font-small;
+                    }
+                }
+            }
+        }
+    }
+}

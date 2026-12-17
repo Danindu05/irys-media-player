@@ -1,0 +1,414 @@
+// The main window. Layers, bottom to top: video, welcome view, player
+// overlay, title bar, playlist, dialogs, drop target and tooltips.
+
+import { Palette } from "std-widgets.slint";
+import { Theme, Format } from "theme.slint";
+import { Icons } from "icons.slint";
+import {
+    Playback, Shell, Library, TooltipState,
+    TrackItem, ChapterItem, RangeItem, PlaylistItem, RecentItem, InfoRow, InfoSection,
+} from "globals.slint";
+import { IconButton, TooltipLayer } from "components/basics.slint";
+import { TitleBar } from "components/titlebar.slint";
+import { WelcomeView } from "views/welcome.slint";
+import { PlayerOverlay } from "views/player.slint";
+import { PlaylistPanel, PlaylistFocus } from "views/playlist.slint";
+import { UrlDialog, MediaInfoDialog } from "views/dialogs.slint";
+
+export { Theme, Icons, Playback, Shell, Library, TrackItem, ChapterItem, RangeItem, PlaylistItem, RecentItem, InfoRow, InfoSection }
+export { SettingsWindow, Prefs, SettingRow, SettingSection } from "settings.slint";
+
+export component AppWindow inherits Window {
+    // The latest video frame, rendered by libmpv into a texture.
+    in property <image> video-frame;
+
+    property <bool> windowed-chrome: Shell.custom-titlebar && !Shell.fullscreen && !Shell.compact;
+    property <length> top-inset: root.windowed-chrome ? 32px : 0px;
+    property <bool> hide-cursor: Playback.has-media && Playback.has-video && !overlay.shown
+        && (Shell.hide-cursor || Shell.fullscreen);
+    // The controls hide while the pointer rests, and Slint only looks at the
+    // cursor again when the pointer moves.
+    changed hide-cursor => {
+        Shell.refresh-cursor();
+    }
+
+    title: Shell.window-title;
+    icon: @image-url("../assets/logo/png/irys-256.png");
+    no-frame: Shell.custom-titlebar;
+    resize-border-width: Shell.custom-titlebar && !Shell.maximized && !Shell.fullscreen ? 6px : 0px;
+    always-on-top: Shell.on-top;
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    min-width: Shell.compact ? 240px : 480px;
+    min-height: Shell.compact ? 135px : 300px;
+    background: Playback.has-media ? #000000 : Theme.background;
+    forward-focus: keys;
+
+    // Keep the Fluent widgets (menus, scroll bars) in the same scheme.
+    property <bool> dark: Theme.dark;
+    changed dark => {
+        Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // The address field has the keyboard while the URL dialog is open.
+    // Closing the dialog removes the field, and Slint then sends key presses
+    // nowhere, so give the keyboard back to the shortcuts.
+    property <bool> url-dialog-open: Shell.url-dialog-open;
+    changed url-dialog-open => {
+        if (!self.url-dialog-open) {
+            keys.focus();
+        }
+    }
+
+    // Opening media removes the welcome view, and with it the control that
+    // may have had the keyboard.
+    property <bool> has-media: Playback.has-media;
+    changed has-media => {
+        if (self.has-media && !Shell.url-dialog-open) {
+            keys.focus();
+        }
+    }
+
+    // The media details take the keyboard when they open, and closing them
+    // removes the control that has it.
+    property <bool> media-info-open: Shell.media-info-open;
+    changed media-info-open => {
+        if (!self.media-info-open && !Shell.url-dialog-open) {
+            keys.focus();
+        }
+    }
+
+    // Closing the playlist removes its controls, and with them the one that
+    // may have had the keyboard.
+    property <bool> playlist-shown: Shell.playlist-open && !Shell.compact;
+    changed playlist-shown => {
+        if (!self.playlist-shown && PlaylistFocus.inside) {
+            PlaylistFocus.inside = false;
+            keys.focus();
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (Shell.key-pressed(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.modifiers.meta, event.repeat)) {
+                return accept;
+            }
+            return reject;
+        }
+        focus-gained => {
+            overlay.focus-returned();
+        }
+
+        if Playback.has-media: Image {
+            width: 100%;
+            height: 100%;
+            source: root.video-frame;
+            image-fit: fill;
+            accessible-role: image;
+            accessible-label: Playback.title;
+        }
+
+        if !Playback.has-media: WelcomeView {
+            top-inset: root.top-inset;
+        }
+
+        if Playback.has-media: ContextMenuArea {
+            Menu {
+                MenuItem {
+                    title: Playback.paused ? "Play" : "Pause";
+                    activated => {
+                        Playback.play-pause();
+                    }
+                }
+                MenuItem {
+                    title: "Stop";
+                    activated => {
+                        Playback.stop();
+                    }
+                }
+                MenuSeparator { }
+                Menu {
+                    title: "Audio";
+                    enabled: Playback.audio-tracks.length > 0;
+                    for track in Playback.audio-tracks: MenuItem {
+                        title: track.label;
+                        checkable: true;
+                        checked: track.selected;
+                        activated => {
+                            Playback.select-audio(track.id);
+                        }
+                    }
+                }
+                Menu {
+                    title: "Subtitles";
+                    MenuItem {
+                        title: "Off";
+                        checkable: true;
+                        checked: Playback.subtitles-off;
+                        activated => {
+                            Playback.select-subtitle(-1);
+                        }
+                    }
+                    for track in Playback.subtitle-tracks: MenuItem {
+                        title: track.label;
+                        checkable: true;
+                        checked: track.selected && !Playback.subtitles-off;
+                        activated => {
+                            Playback.select-subtitle(track.id);
+                        }
+                    }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: "Add subtitle file…";
+                        activated => {
+                            Playback.load-subtitle();
+                        }
+                    }
+                }
+                Menu {
+                    title: "Speed";
+                    for speed in [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]: MenuItem {
+                        title: speed == 1 ? "Normal" : speed + "×";
+                        checkable: true;
+                        checked: Math.abs(Playback.speed - speed) < 0.001;
+                        activated => {
+                            Playback.set-speed(speed);
+                        }
+                    }
+                }
+                Menu {
+                    title: "Video";
+                    Menu {
+                        title: "Aspect ratio";
+                        for ratio in ["Auto", "16:9", "4:3", "21:9", "2.35:1", "1:1"]: MenuItem {
+                            title: ratio;
+                            checkable: true;
+                            checked: Playback.aspect == ratio;
+                            activated => {
+                                Playback.set-aspect(ratio);
+                            }
+                        }
+                    }
+                    MenuItem {
+                        title: "Rotate 90°";
+                        activated => {
+                            Playback.rotate();
+                        }
+                    }
+                    MenuItem {
+                        title: "Zoom in";
+                        activated => {
+                            Playback.adjust-zoom(0.1);
+                        }
+                    }
+                    MenuItem {
+                        title: "Zoom out";
+                        activated => {
+                            Playback.adjust-zoom(-0.1);
+                        }
+                    }
+                    MenuItem {
+                        title: "Reset video";
+                        activated => {
+                            Playback.reset-video();
+                        }
+                    }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: "Next frame";
+                        activated => {
+                            Playback.frame-step(true);
+                        }
+                    }
+                    MenuItem {
+                        title: "Previous frame";
+                        activated => {
+                            Playback.frame-step(false);
+                        }
+                    }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: "Open file…";
+                    activated => {
+                        Shell.open-files();
+                    }
+                }
+                MenuItem {
+                    title: "Open folder…";
+                    activated => {
+                        Shell.open-folder();
+                    }
+                }
+                MenuItem {
+                    title: "Open URL…";
+                    activated => {
+                        Shell.show-url-dialog();
+                    }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: "Take screenshot";
+                    activated => {
+                        Playback.screenshot();
+                    }
+                }
+                MenuItem {
+                    title: "Media information";
+                    activated => {
+                        Shell.show-media-info();
+                    }
+                }
+                MenuItem {
+                    title: Shell.playlist-open ? "Hide playlist" : "Show playlist";
+                    activated => {
+                        Shell.toggle-playlist();
+                    }
+                }
+                MenuItem {
+                    title: Shell.compact ? "Leave mini view" : "Mini view";
+                    activated => {
+                        Shell.toggle-compact();
+                    }
+                }
+                MenuItem {
+                    title: Shell.fullscreen ? "Exit full screen" : "Full screen";
+                    activated => {
+                        Shell.toggle-fullscreen();
+                    }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: "Settings";
+                    activated => {
+                        Shell.open-settings();
+                    }
+                }
+            }
+
+            // Dragging the picture moves the window; clicks reach the video.
+            WindowMoveArea {
+                enabled: !Shell.fullscreen && !Shell.maximized;
+
+                TouchArea {
+                    mouse-cursor: root.hide-cursor ? MouseCursor.none : MouseCursor.default;
+                    clicked => {
+                        // The mouse takes over: the controls may hide again.
+                        overlay.leave-controls();
+                        Shell.video-clicked();
+                    }
+                    double-clicked => {
+                        Shell.video-double-clicked();
+                    }
+                    scroll-event(event) => {
+                        if (Shell.wheel-volume && event.delta-y != 0) {
+                            Shell.wheel(event.delta-y / 1px);
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+            }
+        }
+
+        overlay := PlayerOverlay {
+            visible: Playback.has-media;
+            release-focus => {
+                keys.focus();
+            }
+        }
+
+        if !Playback.has-media && root.windowed-chrome: TitleBar {
+            y: 0;
+            height: 32px;
+            title: "Irys Player";
+            on-video: false;
+
+            IconButton {
+                size: 32px;
+                width: 46px;
+                border-radius: 0;
+                icon-size: Theme.icon-small;
+                icon: Icons.settings;
+                tooltip: "Settings";
+                shortcut: Shell.key-settings;
+                tooltip-below: true;
+                on-video: false;
+                clicked => {
+                    Shell.open-settings();
+                }
+            }
+        }
+
+        if !Playback.has-media && !root.windowed-chrome: IconButton {
+            x: parent.width - self.width - 8px;
+            y: 8px;
+            icon: Icons.settings;
+            tooltip: "Settings";
+            shortcut: Shell.key-settings;
+            tooltip-below: true;
+            on-video: false;
+            clicked => {
+                Shell.open-settings();
+            }
+        }
+
+        if Shell.playlist-open && !Shell.compact: PlaylistPanel {
+            width: Math.min(380px, parent.width - 16px);
+            x: parent.width - self.width - 8px;
+            y: root.top-inset + 8px;
+            height: parent.height - self.y - (Playback.has-media ? overlay.bar-height : 8px);
+        }
+
+        if Shell.media-info-open: MediaInfoDialog { }
+
+        if Shell.url-dialog-open: UrlDialog { }
+
+        if Shell.drop-hover: Rectangle {
+            background: #0B1018CC;
+
+            Rectangle {
+                x: 24px;
+                y: 24px;
+                width: parent.width - 48px;
+                height: parent.height - 48px;
+                border-radius: 16px;
+                border-width: 2px;
+                border-color: Theme.accent;
+                background: Theme.accent.with-alpha(0.08);
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.play-circle;
+                            width: 44px;
+                            height: 44px;
+                            colorize: Theme.accent-hover;
+                        }
+                    }
+                    Text {
+                        text: "Drop to play";
+                        color: #F8FAFC;
+                        font-size: Theme.font-title;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: Playback.has-media ? "Subtitle files are added to the current video" : "Videos, music, playlists and folders";
+                        color: #CBD5E1;
+                        font-size: Theme.font-small;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+
+        TooltipLayer { }
+    }
+}

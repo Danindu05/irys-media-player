@@ -1,0 +1,608 @@
+// Small building blocks shared by every view.
+
+import { Theme } from "../theme.slint";
+import { TooltipState } from "../globals.slint";
+
+// A square icon button. `on-video` selects the light-on-dark style used over
+// the video; otherwise it follows the theme. Clicking never takes keyboard
+// focus, so Space keeps meaning play/pause; Tab still reaches it.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tooltip;
+    in property <string> shortcut;
+    in property <length> icon-size: Theme.icon;
+    in property <length> size: 40px;
+    in property <bool> enabled: true;
+    in property <bool> checked;
+    in property <bool> on-video: true;
+    in property <bool> tooltip-below;
+    in property <color> danger-hover: transparent;
+    // False leaves the button out of the Tab order: for buttons that only
+    // show under the pointer and whose action has a key of its own.
+    in property <bool> tab-stop: true;
+    out property <bool> hovered: touch.has-hover;
+    out property <bool> has-focus: focus.has-focus;
+    // The last press came from the keyboard or a screen reader, not the
+    // mouse. A button that opens a flyout then moves the focus into it.
+    out property <bool> keyboard-activated;
+    callback clicked();
+    // Keyboard focus came (true) or went (false).
+    callback focus-change(bool);
+
+    property <color> base: root.on-video ? Theme.overlay-text : Theme.text;
+    property <bool> showing-tip;
+
+    width: root.size;
+    height: root.size;
+    forward-focus: focus;
+    border-radius: Theme.radius;
+    background: !root.enabled ? transparent
+        : touch.pressed ? (root.danger-hover.alpha > 0 ? root.danger-hover.darker(0.2) : root.on-video ? Theme.overlay-pressed : Theme.pressed-fill)
+        : touch.has-hover ? (root.danger-hover.alpha > 0 ? root.danger-hover : root.on-video ? Theme.overlay-hover : Theme.hover-fill)
+        : transparent;
+    animate background { duration: Theme.fast; }
+
+    accessible-role: button;
+    accessible-label: root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.keyboard-activated = true;
+            root.clicked();
+        }
+    }
+
+    function show-tip() {
+        if (root.tooltip == "") {
+            return;
+        }
+        TooltipState.text = root.shortcut == "" ? root.tooltip : root.tooltip + "  (" + root.shortcut + ")";
+        TooltipState.anchor-x = root.absolute-position.x + root.width / 2;
+        TooltipState.anchor-y = root.tooltip-below ? root.absolute-position.y + root.height : root.absolute-position.y;
+        TooltipState.below = root.tooltip-below;
+        TooltipState.visible = true;
+        root.showing-tip = true;
+    }
+
+    function hide-tip() {
+        tip-timer.running = false;
+        if (root.showing-tip) {
+            TooltipState.visible = false;
+            root.showing-tip = false;
+        }
+    }
+
+    tip-timer := Timer {
+        interval: 550ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.show-tip();
+        }
+    }
+
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: !root.enabled ? root.base.with-alpha(0.35)
+            : root.checked ? Theme.accent-hover
+            : touch.has-hover && root.danger-hover.alpha > 0 ? #FFFFFF
+            : root.base;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.default : MouseCursor.not-allowed;
+        clicked => {
+            root.hide-tip();
+            root.keyboard-activated = false;
+            root.clicked();
+        }
+        changed has-hover => {
+            if (self.has-hover) {
+                tip-timer.running = true;
+            } else {
+                root.hide-tip();
+            }
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-on-tab-navigation: root.tab-stop;
+        focus-gained => {
+            root.focus-change(true);
+        }
+        focus-lost => {
+            root.focus-change(false);
+        }
+        key-pressed(event) => {
+            // A button can lose `enabled` while it has the focus, as Clear
+            // playlist does once it has cleared; Space then plays or pauses
+            // again.
+            if (root.enabled && (event.text == " " || event.text == "\n")) {
+                root.keyboard-activated = true;
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        visible: focus.has-focus;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius;
+    }
+}
+
+// A text button, optionally with an icon. `primary` uses the accent colour.
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <bool> on-video;
+    callback clicked();
+    // Keyboard focus came (true) or went (false).
+    callback focus-change(bool);
+
+    property <bool> has-icon: root.icon.width > 0;
+    property <color> foreground: !root.enabled ? Theme.text-muted
+        : root.primary ? Theme.on-accent
+        : root.on-video ? Theme.overlay-text : Theme.text;
+
+    height: 36px;
+    min-width: layout.preferred-width;
+    horizontal-stretch: 0;
+    forward-focus: focus;
+    border-radius: Theme.radius;
+    border-width: root.primary ? 0px : 1px;
+    border-color: root.on-video ? #FFFFFF2E : Theme.border;
+    background: !root.enabled ? (root.primary ? Theme.hover-fill : transparent)
+        : root.primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : touch.pressed ? (root.on-video ? Theme.overlay-pressed : Theme.pressed-fill)
+        : touch.has-hover ? (root.on-video ? Theme.overlay-hover : Theme.hover-fill)
+        : (root.on-video ? #FFFFFF0F : Theme.surface);
+    animate background { duration: Theme.fast; }
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    layout := HorizontalLayout {
+        padding-left: Theme.space-4;
+        padding-right: Theme.space-4;
+        spacing: Theme.space-2;
+        alignment: center;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 18px;
+                height: 18px;
+                colorize: root.foreground;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.foreground;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained => {
+            root.focus-change(true);
+        }
+        focus-lost => {
+            root.focus-change(false);
+        }
+        key-pressed(event) => {
+            // As on IconButton: no clicks once disabled, even with the focus.
+            if (root.enabled && (event.text == " " || event.text == "\n")) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // Drawn just outside the button, as on the switch, so that it shows on a
+    // primary button's accent fill too.
+    Rectangle {
+        visible: focus.has-focus;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius + 3px;
+    }
+}
+
+// An on/off switch. It shows `checked` and only asks for a change through
+// `toggled`, so it always follows the setting it shows, also when that
+// setting changes elsewhere.
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(checked: bool);
+    // Keyboard focus came (true) or went (false).
+    callback focus-change(bool);
+
+    width: 40px;
+    height: 20px;
+    border-radius: self.height / 2;
+    background: !root.enabled ? Theme.hover-fill : root.checked ? (touch.has-hover ? Theme.accent-hover : Theme.accent) : transparent;
+    border-width: root.checked ? 0px : 1.5px;
+    border-color: touch.has-hover ? Theme.text-secondary : Theme.text-muted;
+    animate background { duration: Theme.fast; }
+
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.flip();
+    }
+
+    function flip() {
+        if (root.enabled) {
+            root.toggled(!root.checked);
+        }
+    }
+
+    Rectangle {
+        width: touch.pressed ? 16px : 12px;
+        height: 12px;
+        border-radius: 6px;
+        y: (parent.height - self.height) / 2;
+        x: root.checked ? parent.width - self.width - 4px : 4px;
+        background: root.checked ? Theme.on-accent : Theme.text-secondary;
+        animate x, width { duration: Theme.normal; easing: ease-out; }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.flip();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained => {
+            root.focus-change(true);
+        }
+        focus-lost => {
+            root.focus-change(false);
+        }
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.flip();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        visible: focus.has-focus;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: self.height / 2;
+    }
+}
+
+// A horizontal slider. Reports values while dragging and once on release.
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <bool> on-video;
+    in property <bool> enabled: true;
+    in property <string> label;
+    out property <bool> dragging;
+    callback value-changed(value: float);
+    callback committed(value: float);
+    // Keyboard focus came (true) or went (false).
+    callback focus-change(bool);
+
+    property <float> fraction: (Math.clamp(root.value, root.minimum, root.maximum) - root.minimum) / Math.max(root.maximum - root.minimum, 0.0001);
+    property <bool> active: touch.has-hover || root.dragging;
+
+    height: 24px;
+    min-width: 64px;
+
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step;
+    accessible-action-increment => {
+        root.set(root.value + root.step);
+    }
+    accessible-action-decrement => {
+        root.set(root.value - root.step);
+    }
+
+    function set(value: float) {
+        let stepped = Math.round(value / root.step) * root.step;
+        let clamped = Math.clamp(stepped, root.minimum, root.maximum);
+        root.value-changed(clamped);
+    }
+
+    function value-at(x: length) -> float {
+        return root.minimum + Math.clamp(x / root.width, 0, 1) * (root.maximum - root.minimum);
+    }
+
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: root.on-video ? Theme.overlay-track : Theme.border;
+
+        Rectangle {
+            x: 0;
+            width: root.fraction * parent.width;
+            border-radius: parent.border-radius;
+            background: root.enabled ? Theme.accent : Theme.text-muted;
+        }
+    }
+
+    // Over video: a plain white knob. Elsewhere: a ring with an accent
+    // centre that grows on hover and shrinks while dragging.
+    Rectangle {
+        width: !root.on-video ? 20px : root.dragging ? 16px : root.active ? 14px : 12px;
+        height: self.width;
+        border-radius: self.width / 2;
+        x: root.fraction * (parent.width) - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        background: root.on-video ? #FFFFFF : Theme.dark ? #2A3A4F : #FFFFFF;
+        border-width: root.on-video ? 0px : 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #00000059;
+        animate width { duration: Theme.fast; }
+
+        if !root.on-video: Rectangle {
+            width: root.dragging ? 9px : root.active ? 14px : 11px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: !root.enabled ? Theme.text-muted : root.dragging ? Theme.accent-pressed : root.active ? Theme.accent-hover : Theme.accent;
+            animate width { duration: Theme.fast; }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.dragging = true;
+                root.set(root.value-at(self.mouse-x));
+            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                if (root.dragging) {
+                    root.dragging = false;
+                    root.committed(root.value);
+                }
+            }
+        }
+        moved => {
+            if (root.dragging) {
+                root.set(root.value-at(self.mouse-x));
+            }
+        }
+        scroll-event(event) => {
+            if (event.delta-y > 0) {
+                root.set(root.value + root.step);
+            } else if (event.delta-y < 0) {
+                root.set(root.value - root.step);
+            }
+            accept
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained => {
+            root.focus-change(true);
+        }
+        focus-lost => {
+            root.focus-change(false);
+        }
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                root.set(root.value + root.step);
+                return accept;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                root.set(root.value - root.step);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        visible: focus.has-focus;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: 4px;
+    }
+}
+
+// An indeterminate progress ring.
+export component Spinner inherits Rectangle {
+    in property <length> diameter: 44px;
+    in property <color> tint: Theme.accent;
+    in property <length> thickness: 3.5px;
+
+    width: root.diameter;
+    height: root.diameter;
+    accessible-role: progress-indicator;
+
+    Path {
+        width: root.diameter;
+        height: root.diameter;
+        viewbox-width: 48;
+        viewbox-height: 48;
+        stroke: root.tint.with-alpha(0.25);
+        stroke-width: root.thickness;
+        fill: transparent;
+        commands: "M 24 3 A 21 21 0 1 1 23.99 3";
+    }
+
+    Path {
+        width: root.diameter;
+        height: root.diameter;
+        viewbox-width: 48;
+        viewbox-height: 48;
+        stroke: root.tint;
+        stroke-width: root.thickness;
+        fill: transparent;
+        commands: "M 24 3 A 21 21 0 0 1 45 24";
+        transform-rotation: Math.mod(animation-tick() / 1ms, 1000) * 0.36deg;
+    }
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+// Draws the shared tooltip. Place once, above everything, filling the window.
+export component TooltipLayer inherits Rectangle {
+    if TooltipState.visible: Rectangle {
+        property <length> margin: 8px;
+        width: label.preferred-width + 20px;
+        height: label.preferred-height + 12px;
+        x: Math.clamp(TooltipState.anchor-x - self.width / 2, self.margin, root.width - self.width - self.margin);
+        y: TooltipState.below ? TooltipState.anchor-y + 6px : Math.max(TooltipState.anchor-y - self.height - 6px, self.margin);
+        background: Theme.dark ? #1C2939 : #FFFFFF;
+        border-width: 1px;
+        border-color: Theme.dark ? #2C3B50 : Theme.border;
+        border-radius: Theme.radius-small;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: Theme.shadow;
+
+        label := Text {
+            x: 10px;
+            y: 6px;
+            text: TooltipState.text;
+            color: Theme.text;
+            font-size: Theme.font-caption;
+        }
+    }
+}
+
+// A single-line text field with a placeholder and a Windows-style focus line.
+export component TextField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <image> icon;
+    in property <bool> on-video;
+    in property <string> label;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(text: string);
+    callback accepted(text: string);
+
+    property <bool> has-icon: root.icon.width > 0;
+
+    forward-focus: input;
+
+    public function select-all() {
+        input.select-all();
+    }
+
+    height: 36px;
+    border-radius: Theme.radius;
+    background: root.on-video ? #FFFFFF0F : Theme.dark ? #FFFFFF0D : #FFFFFF;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : root.on-video ? #FFFFFF2E : Theme.border;
+    clip: true;
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-2;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+                colorize: root.on-video ? Theme.overlay-text-secondary : Theme.text-secondary;
+            }
+        }
+
+        Rectangle {
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                single-line: true;
+                color: root.on-video ? Theme.overlay-text : Theme.text;
+                selection-background-color: Theme.accent.with-alpha(0.45);
+                selection-foreground-color: root.on-video ? Theme.overlay-text : Theme.text;
+                font-size: Theme.font-body;
+                accessible-role: text-input;
+                accessible-label: root.label != "" ? root.label : root.placeholder;
+                edited => {
+                    root.edited(self.text);
+                }
+                accepted => {
+                    root.accepted(self.text);
+                }
+            }
+
+            if input.text == "": Text {
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                text: root.placeholder;
+                color: root.on-video ? #FFFFFF73 : Theme.text-muted;
+                font-size: Theme.font-body;
+            }
+        }
+    }
+
+    // The focus line along the bottom edge.
+    Rectangle {
+        visible: input.has-focus;
+        y: parent.height - self.height;
+        height: 2px;
+        background: Theme.accent;
+    }
+}

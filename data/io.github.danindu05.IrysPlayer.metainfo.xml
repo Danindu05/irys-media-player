@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.danindu05.IrysPlayer</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Irys Player</name>
+  <summary>Play videos and music</summary>
+  <developer id="io.github.danindu05">
+    <name>Danindu05</name>
+  </developer>
+
+  <description>
+    <p>
+      Cinema. Simplified. Irys Player is a native, minimal media player:
+      the video fills the window and the controls stay out of the way until
+      you need them.
+    </p>
+    <p>
+      Built on libmpv, it plays nearly any video or audio file, including
+      10-bit HEVC (x265) and H.264 (x264) in MKV and MP4.
+    </p>
+    <ul>
+      <li>Picks up where you left off, with the audio and subtitle tracks you chose</li>
+      <li>Subtitles, audio tracks, chapters and playlists</li>
+      <li>Hardware decoding when the system supports it</li>
+      <li>Works with media keys and the desktop's media controls</li>
+      <li>No telemetry: nothing leaves your computer</li>
+    </ul>
+  </description>
+
+  <!-- Pinned to the release tag, so the listing does not change until the
+       URLs here do. The video shown is the Sintel trailer,
+       (c) copyright Blender Foundation | durian.blender.org, CC BY 3.0. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>A video, paused, with the controls showing</caption>
+      <image type="source" width="1280" height="720">https://raw.githubusercontent.com/Danindu05/irys-media-player/v0.1.1/docs/screenshots/player.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Aspect ratio, rotation, zoom, repeat and shuffle in the More menu</caption>
+      <image type="source" width="1280" height="720">https://raw.githubusercontent.com/Danindu05/irys-media-player/v0.1.1/docs/screenshots/menu.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Video settings, including hardware decoding</caption>
+      <image type="source" width="940" height="680">https://raw.githubusercontent.com/Danindu05/irys-media-player/v0.1.1/docs/screenshots/settings.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The start screen</caption>
+      <image type="source" width="1280" height="720">https://raw.githubusercontent.com/Danindu05/irys-media-player/v0.1.1/docs/screenshots/welcome.png</image>
+    </screenshot>
+  </screenshots>
+
+  <launchable type="desktop-id">io.github.danindu05.IrysPlayer.desktop</launchable>
+  <provides>
+    <binary>irys</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/Danindu05/irys-media-player</url>
+  <url type="bugtracker">https://github.com/Danindu05/irys-media-player/issues</url>
+  <url type="vcs-browser">https://github.com/Danindu05/irys-media-player</url>
+
+  <recommends>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </recommends>
+
+  <content_rating type="oars-1.1"/>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#93C5FD</color>
+    <color type="primary" scheme_preference="dark">#1C2939</color>
+  </branding>
+
+  <releases>
+    <release version="0.1.1" date="2026-12-17">
+      <description>
+        <p>The pointer hides again during playback. It stayed in view when
+          the controls hid while the mouse was still.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-15">
+      <description>
+        <p>The first release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,69 @@
+name: libmpv for Windows
+
+# Builds libmpv-2.dll, the libmpv in the Windows packages, with
+# packaging/windows/build-libmpv.sh, and uploads it with LIBMPV.txt and the
+# license texts as the libmpv-windows artifact. Given a file name, it also
+# uploads the archive of the sources it was built from, under that name, as
+# source-windows.
+#
+# The release workflow builds it afresh each time. CI keeps a build in the
+# cache until the script or this workflow changes. Run it by hand to try a
+# change to the script.
+on:
+  workflow_call:
+    inputs:
+      cache:
+        description: Reuse a build made by the same script and workflow
+        type: boolean
+        default: false
+      sources:
+        description: File name to upload the archive of the sources under
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: File name to upload the archive of the sources under
+        type: string
+        default: libmpv-sources.tar
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        if: inputs.cache
+        uses: actions/cache@v6
+        with:
+          path: libmpv-windows
+          key: libmpv-windows-${{ hashFiles('packaging/windows/build-libmpv.sh', '.github/workflows/libmpv.yml') }}
+      - name: Install the cross toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix \
+            g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 meson ninja-build cmake nasm pkgconf
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: packaging/windows/build-libmpv.sh libmpv-windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libmpv-windows
+          path: libmpv-windows/libmpv
+          retention-days: 1
+      - name: Name the archive of the sources
+        if: inputs.sources != ''
+        env:
+          SOURCES: ${{ inputs.sources }}
+        run: mkdir sources && mv libmpv-windows/libmpv-sources.tar "sources/$SOURCES"
+      - if: inputs.sources != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: source-windows
+          path: sources
+          retention-days: 1

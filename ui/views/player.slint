@@ -1,0 +1,1022 @@
+// Everything drawn over the video: the title bar, the control bar with its
+// flyouts, status cards and the compact (mini view) controls.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Format } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Playback, Shell } from "../globals.slint";
+import { IconButton, Button, Slider, Spinner } from "../components/basics.slint";
+import { SeekBar } from "../components/seekbar.slint";
+import { TitleBar } from "../components/titlebar.slint";
+import { FlyoutPanel, FlyoutHeader, FlyoutDivider, FlyoutRow, FlyoutStepper, Chip, FlyoutFocus } from "../components/flyout.slint";
+
+// How many of the overlay's controls have the keyboard focus: one or none.
+// Slint only tells a control when it gains or loses the focus, so the
+// controls report that here.
+global ControlFocus {
+    in-out property <int> depth;
+
+    public function change(gained: bool) {
+        self.depth = Math.max(0, self.depth + (gained ? 1 : -1));
+    }
+}
+
+// An icon button that counts in `ControlFocus`.
+component OverlayButton inherits IconButton {
+    focus-change(gained) => {
+        ControlFocus.change(gained);
+    }
+}
+
+// Hides a control in narrow windows without leaving a gap, but not while it
+// has the keyboard focus, which Slint would take from it without a word.
+component BarButton inherits OverlayButton {
+    in property <bool> shown: true;
+    property <bool> present: root.shown || root.has-focus;
+    size: 44px;
+    width: root.present ? 44px : 0px;
+    visible: root.present;
+}
+
+component CenterCard inherits Rectangle {
+    in property <length> card-width: 380px;
+    width: root.card-width;
+    height: layout.preferred-height;
+    background: Theme.overlay-panel;
+    border-radius: Theme.radius-dialog;
+    border-width: 1px;
+    border-color: #FFFFFF1F;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000080;
+
+    layout := VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        @children
+    }
+}
+
+export component PlayerOverlay inherits Rectangle {
+    // True while the controls are shown; the window hides the cursor otherwise.
+    // They also stay while a control has keyboard focus: Slint takes the
+    // focus from a hidden control, and the keys after that would go nowhere.
+    out property <bool> shown: !Playback.has-media || !Playback.has-video || Shell.controls-active || Playback.paused
+        || root.popup-open || seek.dragging || volume.dragging || root.pointer-over-bars
+        || Playback.error-title != "" || Shell.playlist-open || root.focus-inside;
+
+    // Asks for the keyboard to go back to the shortcuts.
+    callback release-focus();
+    out property <bool> focus-inside: ControlFocus.depth > 0;
+
+    // Gives the keyboard back to the shortcuts if a control has it. Called
+    // before focused controls are hidden or removed, which takes the focus
+    // without telling them, and when the user clicks the video.
+    public function leave-controls() {
+        if (ControlFocus.depth > 0) {
+            ControlFocus.depth = 0;
+            root.release-focus();
+        }
+    }
+
+    // The keyboard is back with the shortcuts, so no control has it.
+    public function focus-returned() {
+        ControlFocus.depth = 0;
+    }
+
+    // Height of the bottom control bar, so panels can sit above it.
+    out property <length> bar-height: bottom.height;
+
+    // How much of the video the visible controls cover at the bottom;
+    // subtitles move above them. The mini view has only its seek bar there.
+    out property <length> covered-height: !root.shown || !Playback.has-video ? 0px
+        : Shell.compact ? root.mini-seek-bottom + 20px : bottom.height;
+    // Gap under the mini view's seek bar, which is 20px tall.
+    property <length> mini-seek-bottom: 6px;
+
+    property <bool> popup-open: subs-popup.is-open || audio-popup.is-open || speed-popup.is-open || more-popup.is-open;
+    property <bool> pointer-over-bars: Shell.pointer-inside && !Shell.compact
+        && (Shell.pointer-y >= root.height - bottom.height || root.pointer-near-top);
+    // The pointer is at the top bar or just under it. In full screen the
+    // window buttons show only then, as Windows does in full screen.
+    property <bool> pointer-near-top: Shell.pointer-inside && Shell.pointer-y <= top.height + 16px;
+    property <bool> wide: root.width >= 820px;
+    property <bool> medium: root.width >= 620px;
+    property <bool> long: Playback.duration >= 3600;
+    property <bool> scrubbing: seek.dragging;
+    property <bool> osd-visible;
+    property <float> opacity-target: root.shown ? 1 : 0;
+
+    changed popup-open => {
+        Shell.menu-open = self.popup-open;
+    }
+    changed scrubbing => {
+        Shell.scrubbing = self.scrubbing;
+    }
+    changed covered-height => {
+        Shell.controls-cover(self.covered-height);
+    }
+
+    // Each of these hides or removes controls that may have the focus: the
+    // bars and the mini view's buttons, the mini view's skip buttons when it
+    // gets narrow, the end and error cards, and everything when playback
+    // stops.
+    property <bool> compact: Shell.compact;
+    changed compact => {
+        root.leave-controls();
+    }
+    property <bool> mini-narrow: Shell.compact && root.width < 300px;
+    changed mini-narrow => {
+        root.leave-controls();
+    }
+    property <bool> end-card: Playback.ended && !Playback.has-next && Playback.error-title == "" && !Shell.compact;
+    changed end-card => {
+        root.leave-controls();
+    }
+    property <bool> error-card: Playback.error-title != "";
+    changed error-card => {
+        root.leave-controls();
+    }
+    property <bool> has-media: Playback.has-media;
+    changed has-media => {
+        root.leave-controls();
+    }
+
+    pure function delay-text(seconds: float) -> string {
+        let rounded = Math.round(seconds * 10) / 10;
+        return (rounded > 0 ? "+" : "") + rounded + " s";
+    }
+
+    pure function volume-icon() -> image {
+        if (Playback.muted || Playback.volume <= 0) {
+            return Icons.speaker-mute;
+        }
+        return Playback.volume < 50 ? Icons.speaker-1 : Icons.speaker-2;
+    }
+
+    // ---- Content under the bars -------------------------------------------
+
+    // Audio without a picture: show what is playing.
+    if Playback.has-media && !Playback.has-video && !Playback.loading && Playback.error-title == "" && !Shell.compact: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 112px;
+                height: 112px;
+                border-radius: 56px;
+                background: @linear-gradient(135deg, Theme.accent-pressed 0%, Theme.accent-hover 100%);
+                Image {
+                    source: Icons.music-note;
+                    width: 48px;
+                    height: 48px;
+                    colorize: #FFFFFF;
+                }
+            }
+        }
+        Text {
+            text: Playback.title;
+            color: Theme.overlay-text;
+            font-size: Theme.font-title;
+            font-weight: Theme.weight-semibold;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if Playback.subtitle != "": Text {
+            text: Playback.subtitle;
+            color: Theme.overlay-text-secondary;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // ---- Bars ---------------------------------------------------------------
+
+    top := Rectangle {
+        visible: !Shell.compact && self.opacity > 0.01;
+        opacity: root.opacity-target;
+        animate opacity { duration: Theme.slow; }
+        y: 0;
+        height: 32px;
+
+        Rectangle {
+            height: 120px;
+            y: 0;
+            background: @linear-gradient(180deg, #000000A6 0%, #00000000 100%);
+        }
+
+        TitleBar {
+            y: 0;
+            height: 32px;
+            title: Playback.title;
+            detail: Playback.subtitle;
+            show-back: true;
+            show-icon: false;
+            on-video: true;
+            // Full screen has no window frame, so the buttons are there
+            // whichever title bar the window uses.
+            show-caption: Shell.custom-titlebar || Shell.fullscreen;
+            caption-shown: !Shell.fullscreen || root.pointer-near-top;
+            back => {
+                Shell.back();
+            }
+            focus-change(gained) => {
+                ControlFocus.change(gained);
+            }
+        }
+    }
+
+    bottom := Rectangle {
+        visible: !Shell.compact && self.opacity > 0.01;
+        opacity: root.opacity-target;
+        animate opacity { duration: Theme.slow; }
+        y: parent.height - self.height;
+        height: bar.preferred-height;
+
+        Rectangle {
+            y: parent.height - self.height;
+            height: parent.height + 80px;
+            background: @linear-gradient(180deg, #00000000 0%, #00000099 45%, #000000CC 100%);
+        }
+
+        bar := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            spacing: 0;
+
+            HorizontalLayout {
+                spacing: 12px;
+                height: 28px;
+
+                Text {
+                    text: Playback.duration > 0 || Playback.position > 0 ? Format.time(seek.shown, root.long) : "";
+                    min-width: root.long ? 56px : 40px;
+                    color: Theme.overlay-text;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                }
+
+                seek := SeekBar {
+                    horizontal-stretch: 1;
+                    position: Playback.position;
+                    duration: Playback.duration;
+                    seekable: Playback.seekable;
+                    buffered: Playback.buffered;
+                    chapters: Playback.chapters;
+                    step: Playback.seek-short;
+                    page-step: Playback.seek-long;
+                    seek(seconds, final) => {
+                        Playback.seek-to(seconds, final);
+                    }
+                    seek-by(seconds) => {
+                        Playback.seek-by(seconds);
+                    }
+                    focus-change(gained) => {
+                        ControlFocus.change(gained);
+                    }
+                    chapter-title(seconds) => {
+                        return Playback.chapter-title(seconds);
+                    }
+                }
+
+                remaining := Rectangle {
+                    min-width: root.long ? 62px : 46px;
+                    accessible-role: button;
+                    accessible-label: Playback.show-remaining ? "Show duration" : "Show remaining time";
+                    accessible-action-default => {
+                        Playback.show-remaining = !Playback.show-remaining;
+                    }
+
+                    Text {
+                        width: 100%;
+                        text: Playback.duration <= 0 ? (Playback.has-media && !Playback.seekable && !Playback.loading ? "Live" : "--:--")
+                            : Playback.show-remaining ? "-" + Format.time(Playback.duration - seek.shown, root.long)
+                            : Format.time(Playback.duration, root.long);
+                        color: remaining-touch.has-hover ? Theme.overlay-text : Theme.overlay-text-secondary;
+                        font-size: Theme.font-caption;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+
+                    remaining-touch := TouchArea {
+                        enabled: Playback.duration > 0;
+                        clicked => {
+                            Playback.show-remaining = !Playback.show-remaining;
+                        }
+                    }
+                }
+            }
+
+            controls := Rectangle {
+                height: 56px;
+
+                // Left: volume, subtitles, audio.
+                left := HorizontalLayout {
+                    x: 0;
+                    width: self.preferred-width;
+                    spacing: 0;
+                    alignment: start;
+
+                    BarButton {
+                        icon: root.volume-icon();
+                        tooltip: Playback.muted ? "Unmute" : "Mute";
+                        shortcut: Shell.key-mute;
+                        clicked => {
+                            Playback.toggle-mute();
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        volume := Slider {
+                            width: root.medium ? 96px : 0px;
+                            visible: root.medium;
+                            on-video: true;
+                            label: "Volume";
+                            step: 1;
+                            value: Playback.muted ? 0 : Playback.volume;
+                            value-changed(value) => {
+                                Playback.set-volume(value);
+                            }
+                            focus-change(gained) => {
+                                ControlFocus.change(gained);
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: root.medium ? 8px : 0px;
+                    }
+                    subs-btn := BarButton {
+                        icon: Playback.subtitles-off ? Icons.closed-caption-off : Icons.closed-caption;
+                        tooltip: "Subtitles";
+                        shortcut: "C";
+                        checked: subs-popup.is-open;
+                        clicked => {
+                            subs-popup.show();
+                            if (self.keyboard-activated) {
+                                FlyoutFocus.opened-by-keyboard();
+                            }
+                        }
+                    }
+                    audio-btn := BarButton {
+                        icon: Icons.headphones;
+                        tooltip: "Audio";
+                        shortcut: "A";
+                        enabled: Playback.audio-tracks.length > 0;
+                        checked: audio-popup.is-open;
+                        clicked => {
+                            audio-popup.show();
+                            if (self.keyboard-activated) {
+                                FlyoutFocus.opened-by-keyboard();
+                            }
+                        }
+                    }
+                }
+
+                // Center: previous, back 10 s, play/pause, forward 10 s, next.
+                HorizontalLayout {
+                    x: (parent.width - self.width) / 2;
+                    width: self.preferred-width;
+                    spacing: 4px;
+                    alignment: center;
+
+                    BarButton {
+                        shown: root.medium && (Playback.has-previous || Playback.has-next);
+                        icon: Icons.previous;
+                        tooltip: "Previous";
+                        shortcut: "P";
+                        enabled: Playback.has-previous;
+                        clicked => {
+                            Playback.previous();
+                        }
+                    }
+                    BarButton {
+                        shown: root.width >= 420px;
+                        icon: Icons.skip-back-10;
+                        tooltip: "Back 10 seconds";
+                        enabled: Playback.seekable;
+                        clicked => {
+                            Playback.seek-by(-10);
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        OverlayButton {
+                            size: 48px;
+                            icon-size: Theme.icon-large;
+                            border-radius: 24px;
+                            border-width: 1.5px;
+                            border-color: #FFFFFFD9;
+                            icon: Playback.paused ? Icons.play : Icons.pause;
+                            tooltip: Playback.paused ? "Play" : "Pause";
+                            shortcut: Shell.key-play-pause;
+                            clicked => {
+                                Playback.play-pause();
+                            }
+                        }
+                    }
+                    BarButton {
+                        shown: root.width >= 420px;
+                        icon: Icons.skip-forward-10;
+                        tooltip: "Forward 10 seconds";
+                        enabled: Playback.seekable;
+                        clicked => {
+                            Playback.seek-by(10);
+                        }
+                    }
+                    BarButton {
+                        shown: root.medium && (Playback.has-previous || Playback.has-next);
+                        icon: Icons.next;
+                        tooltip: "Next";
+                        shortcut: "N";
+                        enabled: Playback.has-next;
+                        clicked => {
+                            Playback.next();
+                        }
+                    }
+                }
+
+                // Right: speed, mini view, playlist, more, full screen.
+                HorizontalLayout {
+                    x: parent.width - self.width;
+                    width: self.preferred-width;
+                    spacing: 0;
+                    alignment: end;
+
+                    speed-btn := BarButton {
+                        shown: root.wide;
+                        icon: Icons.top-speed;
+                        tooltip: Playback.speed == 1 ? "Speed" : "Speed " + Playback.speed + "×";
+                        checked: speed-popup.is-open || Playback.speed != 1;
+                        clicked => {
+                            speed-popup.show();
+                            if (self.keyboard-activated) {
+                                FlyoutFocus.opened-by-keyboard();
+                            }
+                        }
+                    }
+                    BarButton {
+                        shown: root.medium;
+                        icon: Icons.pip;
+                        tooltip: "Mini view";
+                        shortcut: Shell.key-compact;
+                        clicked => {
+                            Shell.toggle-compact();
+                        }
+                    }
+                    BarButton {
+                        shown: root.medium;
+                        icon: Icons.playlist;
+                        tooltip: "Playlist";
+                        shortcut: Shell.key-playlist;
+                        checked: Shell.playlist-open;
+                        clicked => {
+                            Shell.toggle-playlist();
+                        }
+                    }
+                    more-btn := BarButton {
+                        icon: Icons.more;
+                        tooltip: "More options";
+                        checked: more-popup.is-open;
+                        clicked => {
+                            more-popup.show();
+                            if (self.keyboard-activated) {
+                                FlyoutFocus.opened-by-keyboard();
+                            }
+                        }
+                    }
+                    BarButton {
+                        icon: Shell.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
+                        tooltip: Shell.fullscreen ? "Exit full screen" : "Full screen";
+                        shortcut: Shell.key-fullscreen;
+                        clicked => {
+                            Shell.toggle-fullscreen();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Status -------------------------------------------------------------
+
+    if (Playback.loading || Playback.buffering) && Playback.error-title == "": VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        HorizontalLayout {
+            alignment: center;
+            Spinner {
+                tint: #FFFFFF;
+                diameter: Shell.compact ? 32px : 48px;
+            }
+        }
+        if Playback.buffering && !Shell.compact: Text {
+            text: Playback.buffering-percent > 0 ? "Buffering " + Playback.buffering-percent + "%" : "Buffering";
+            color: Theme.overlay-text;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.end-card: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        HorizontalLayout {
+            alignment: center;
+            OverlayButton {
+                size: 64px;
+                icon-size: 28px;
+                border-radius: 32px;
+                border-width: 1.5px;
+                border-color: #FFFFFFD9;
+                icon: Icons.arrow-sync;
+                tooltip: "Play again";
+                clicked => {
+                    Playback.seek-to(0, true);
+                    Playback.play-pause();
+                }
+            }
+        }
+        Text {
+            text: "Play again";
+            color: Theme.overlay-text;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+        }
+    }
+
+    if Playback.error-title != "": Rectangle {
+        background: Theme.scrim;
+        TouchArea {}
+
+        CenterCard {
+            card-width: Math.min(420px, parent.width - 32px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: start;
+                    Image {
+                        source: Icons.error;
+                        width: 24px;
+                        height: 24px;
+                        colorize: Theme.error;
+                    }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: Playback.error-title;
+                        color: Theme.overlay-text;
+                        font-size: Theme.font-subtitle;
+                        font-weight: Theme.weight-semibold;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: Playback.error-detail;
+                        color: Theme.overlay-text-secondary;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                padding-top: 8px;
+                Button {
+                    text: "Open another file";
+                    on-video: true;
+                    clicked => {
+                        Playback.dismiss-error();
+                        Shell.open-files();
+                    }
+                    focus-change(gained) => {
+                        ControlFocus.change(gained);
+                    }
+                }
+                Button {
+                    text: "Close";
+                    primary: true;
+                    clicked => {
+                        Playback.dismiss-error();
+                    }
+                    focus-change(gained) => {
+                        ControlFocus.change(gained);
+                    }
+                }
+            }
+        }
+    }
+
+    // Brief feedback for keyboard and wheel actions.
+    osd := Rectangle {
+        property <int> serial: Shell.osd-serial;
+        changed serial => {
+            root.osd-visible = true;
+            // restart() alone does nothing while the timer is stopped.
+            osd-timer.start();
+            osd-timer.restart();
+        }
+
+        visible: self.opacity > 0.01;
+        opacity: root.osd-visible && Shell.osd-text != "" ? 1 : 0;
+        animate opacity { duration: Theme.normal; }
+        x: (parent.width - self.width) / 2;
+        y: Shell.compact ? 12px : 56px;
+        width: osd-layout.preferred-width;
+        height: 40px;
+        border-radius: 20px;
+        background: Theme.overlay-panel;
+        border-width: 1px;
+        border-color: #FFFFFF1A;
+
+        osd-layout := HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 18px;
+            spacing: 10px;
+            if Shell.osd-icon.width > 0: VerticalLayout {
+                alignment: center;
+                Image {
+                    source: Shell.osd-icon;
+                    width: 18px;
+                    height: 18px;
+                    colorize: Theme.overlay-text;
+                }
+            }
+            Text {
+                text: Shell.osd-text;
+                color: Theme.overlay-text;
+                font-size: Theme.font-small;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    osd-timer := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.osd-visible = false;
+        }
+    }
+
+    // ---- Mini view ------------------------------------------------------------
+
+    if Shell.compact: Rectangle {
+        opacity: root.opacity-target;
+        animate opacity { duration: Theme.slow; }
+        visible: self.opacity > 0.01;
+
+        Rectangle {
+            background: @linear-gradient(180deg, #00000066 0%, #00000000 35%, #00000000 60%, #000000A6 100%);
+        }
+
+        HorizontalLayout {
+            y: 4px;
+            x: parent.width - self.width - 4px;
+            width: self.preferred-width;
+            height: 36px;
+            OverlayButton {
+                size: 36px;
+                icon-size: Theme.icon-small;
+                icon: Icons.pip-exit;
+                tooltip: "Back to full view";
+                tooltip-below: true;
+                shortcut: Shell.key-compact;
+                clicked => {
+                    Shell.toggle-compact();
+                }
+            }
+            OverlayButton {
+                size: 36px;
+                icon-size: Theme.icon-small;
+                icon: Icons.dismiss;
+                tooltip: "Close";
+                tooltip-below: true;
+                danger-hover: Theme.close-hover;
+                clicked => {
+                    Shell.close();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            y: (parent.height - self.height) / 2;
+            height: 56px;
+
+            if root.width >= 300px: VerticalLayout {
+                alignment: center;
+                OverlayButton {
+                    icon: Icons.skip-back-10;
+                    tooltip: "Back 10 seconds";
+                    enabled: Playback.seekable;
+                    clicked => {
+                        Playback.seek-by(-10);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                OverlayButton {
+                    size: 52px;
+                    icon-size: Theme.icon-large;
+                    border-radius: 26px;
+                    background: #00000059;
+                    border-width: 1.5px;
+                    border-color: #FFFFFFD9;
+                    icon: Playback.paused ? Icons.play : Icons.pause;
+                    tooltip: Playback.paused ? "Play" : "Pause";
+                    shortcut: Shell.key-play-pause;
+                    clicked => {
+                        Playback.play-pause();
+                    }
+                }
+            }
+            if root.width >= 300px: VerticalLayout {
+                alignment: center;
+                OverlayButton {
+                    icon: Icons.skip-forward-10;
+                    tooltip: "Forward 10 seconds";
+                    enabled: Playback.seekable;
+                    clicked => {
+                        Playback.seek-by(10);
+                    }
+                }
+            }
+        }
+
+        SeekBar {
+            x: 10px;
+            width: parent.width - 20px;
+            y: parent.height - self.height - root.mini-seek-bottom;
+            position: Playback.position;
+            duration: Playback.duration;
+            seekable: Playback.seekable;
+            buffered: Playback.buffered;
+            chapters: Playback.chapters;
+            step: Playback.seek-short;
+            page-step: Playback.seek-long;
+            seek(seconds, final) => {
+                Playback.seek-to(seconds, final);
+            }
+            seek-by(seconds) => {
+                Playback.seek-by(seconds);
+            }
+            focus-change(gained) => {
+                ControlFocus.change(gained);
+            }
+            chapter-title(seconds) => {
+                return Playback.chapter-title(seconds);
+            }
+        }
+    }
+
+    // ---- Flyouts --------------------------------------------------------------
+
+    subs-popup := PopupWindow {
+        x: Math.clamp(subs-btn.absolute-position.x + subs-btn.width / 2 - 170px, 8px, Math.max(root.width - 348px, 8px));
+        y: root.height - bottom.height + controls.y - self.height + 4px;
+        width: 340px;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+
+        FlyoutPanel {
+            panel-width: 340px;
+            FlyoutHeader {
+                text: "Subtitles";
+            }
+            FlyoutRow {
+                text: "Off";
+                checkable: true;
+                checked: Playback.subtitles-off;
+                clicked => {
+                    Playback.select-subtitle(-1);
+                    subs-popup.close();
+                }
+            }
+            // Every row is made, unlike in a ListView, so that the keyboard
+            // reaches the tracks scrolled out of sight.
+            if Playback.subtitle-tracks.length > 0: subs-scroll := ScrollView {
+                height: Math.min(subs-rows.preferred-height, 240px);
+                content-width: self.visible-width;
+                content-height: subs-rows.preferred-height;
+                accessible-role: list;
+
+                subs-rows := VerticalLayout {
+                    width: subs-scroll.visible-width;
+                    for track in Playback.subtitle-tracks: FlyoutRow {
+                        text: track.label;
+                        detail: track.detail;
+                        checkable: true;
+                        checked: track.selected && !Playback.subtitles-off;
+                        clicked => {
+                            Playback.select-subtitle(track.id);
+                            subs-popup.close();
+                        }
+                    }
+                }
+            }
+            FlyoutRow {
+                text: "Add subtitle file…";
+                icon: Icons.add;
+                clicked => {
+                    subs-popup.close();
+                    Playback.load-subtitle();
+                }
+            }
+            FlyoutDivider { }
+            FlyoutStepper {
+                text: "Delay";
+                value: root.delay-text(Playback.sub-delay);
+                decrease => {
+                    Playback.adjust-sub-delay(-0.1);
+                }
+                increase => {
+                    Playback.adjust-sub-delay(0.1);
+                }
+            }
+            FlyoutStepper {
+                text: "Size";
+                value: Math.round(Playback.sub-scale * 100) + "%";
+                decrease => {
+                    Playback.adjust-sub-scale(-0.1);
+                }
+                increase => {
+                    Playback.adjust-sub-scale(0.1);
+                }
+            }
+        }
+    }
+
+    audio-popup := PopupWindow {
+        x: Math.clamp(audio-btn.absolute-position.x + audio-btn.width / 2 - 170px, 8px, Math.max(root.width - 348px, 8px));
+        y: root.height - bottom.height + controls.y - self.height + 4px;
+        width: 340px;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+
+        FlyoutPanel {
+            panel-width: 340px;
+            FlyoutHeader {
+                text: "Audio track";
+            }
+            audio-scroll := ScrollView {
+                height: Math.min(audio-rows.preferred-height, 240px);
+                content-width: self.visible-width;
+                content-height: audio-rows.preferred-height;
+                accessible-role: list;
+
+                audio-rows := VerticalLayout {
+                    width: audio-scroll.visible-width;
+                    for track in Playback.audio-tracks: FlyoutRow {
+                        text: track.label;
+                        detail: track.detail;
+                        checkable: true;
+                        checked: track.selected;
+                        clicked => {
+                            Playback.select-audio(track.id);
+                            audio-popup.close();
+                        }
+                    }
+                }
+            }
+            FlyoutDivider { }
+            FlyoutStepper {
+                text: "Delay";
+                value: root.delay-text(Playback.audio-delay);
+                decrease => {
+                    Playback.adjust-audio-delay(-0.1);
+                }
+                increase => {
+                    Playback.adjust-audio-delay(0.1);
+                }
+            }
+        }
+    }
+
+    speed-popup := PopupWindow {
+        x: Math.clamp(speed-btn.absolute-position.x + speed-btn.width / 2 - 110px, 8px, Math.max(root.width - 228px, 8px));
+        y: root.height - bottom.height + controls.y - self.height + 4px;
+        width: 220px;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+
+        FlyoutPanel {
+            panel-width: 220px;
+            FlyoutHeader {
+                text: "Playback speed";
+            }
+            for speed in [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]: FlyoutRow {
+                text: speed == 1 ? "Normal" : speed + "×";
+                checkable: true;
+                checked: Math.abs(Playback.speed - speed) < 0.001;
+                clicked => {
+                    Playback.set-speed(speed);
+                    speed-popup.close();
+                }
+            }
+        }
+    }
+
+    more-popup := PopupWindow {
+        x: Math.clamp(more-btn.absolute-position.x + more-btn.width - 340px, 8px, Math.max(root.width - 348px, 8px));
+        y: root.height - bottom.height + controls.y - self.height + 4px;
+        width: 340px;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+
+        FlyoutPanel {
+            panel-width: 340px;
+            FlyoutHeader {
+                text: "Aspect ratio";
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-bottom: 6px;
+                spacing: 6px;
+                alignment: start;
+                for ratio in ["Auto", "16:9", "4:3", "21:9", "2.35:1", "1:1"]: Chip {
+                    text: ratio;
+                    selected: Playback.aspect == ratio;
+                    clicked => {
+                        Playback.set-aspect(ratio);
+                    }
+                }
+            }
+            FlyoutRow {
+                text: "Rotate";
+                icon: Icons.rotate;
+                trailing: Playback.rotation + "°";
+                clicked => {
+                    Playback.rotate();
+                }
+            }
+            FlyoutStepper {
+                text: "Zoom";
+                value: Math.round(Math.pow(2, Playback.zoom) * 100) + "%";
+                decrease => {
+                    Playback.adjust-zoom(-0.1);
+                }
+                increase => {
+                    Playback.adjust-zoom(0.1);
+                }
+            }
+            FlyoutRow {
+                text: "Reset video";
+                icon: Icons.reset;
+                clicked => {
+                    Playback.reset-video();
+                }
+            }
+            FlyoutDivider { }
+            FlyoutRow {
+                text: "Repeat";
+                icon: Playback.repeat-mode == "one" ? Icons.repeat-one : Playback.repeat-mode == "all" ? Icons.repeat-all : Icons.repeat-off;
+                trailing: Playback.repeat-mode == "one" ? "One" : Playback.repeat-mode == "all" ? "All" : "Off";
+                clicked => {
+                    Playback.cycle-repeat();
+                }
+            }
+            FlyoutRow {
+                text: "Shuffle";
+                icon: Playback.shuffle ? Icons.shuffle : Icons.shuffle-off;
+                trailing: Playback.shuffle ? "On" : "Off";
+                clicked => {
+                    Playback.toggle-shuffle();
+                }
+            }
+            FlyoutDivider { }
+            FlyoutRow {
+                text: "Take screenshot";
+                icon: Icons.camera;
+                trailing: Shell.key-screenshot;
+                clicked => {
+                    more-popup.close();
+                    Playback.screenshot();
+                }
+            }
+            FlyoutRow {
+                text: "Media information";
+                icon: Icons.info;
+                trailing: "I";
+                clicked => {
+                    more-popup.close();
+                    Shell.show-media-info();
+                }
+            }
+            FlyoutRow {
+                text: "Settings";
+                icon: Icons.settings;
+                trailing: Shell.key-settings;
+                clicked => {
+                    more-popup.close();
+                    Shell.open-settings();
+                }
+            }
+        }
+    }
+}

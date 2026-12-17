@@ -1,0 +1,189 @@
+// The custom title bar: drag to move, double-click to maximize, and the
+// minimize, maximize/restore and close buttons. Used when the window has no
+// native frame, and over the video in full screen.
+
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Shell } from "../globals.slint";
+import { IconButton } from "basics.slint";
+
+component CaptionButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> close;
+    in property <bool> on-video;
+    // False fades the button out; it keeps its place but takes no clicks.
+    in property <bool> shown: true;
+    callback clicked();
+
+    property <color> base: root.on-video ? Theme.overlay-text : Theme.text;
+
+    width: 46px;
+    height: 32px;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: Theme.fast; }
+    visible: self.opacity > 0.01;
+    background: touch.pressed ? (root.close ? Theme.close-hover.darker(0.15) : root.on-video ? Theme.overlay-pressed : Theme.pressed-fill)
+        : touch.has-hover ? (root.close ? Theme.close-hover : root.on-video ? Theme.overlay-hover : Theme.hover-fill)
+        : transparent;
+    animate background { duration: Theme.fast; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Image {
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        colorize: root.close && touch.has-hover ? #FFFFFF : root.base;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component CaptionButtons inherits HorizontalLayout {
+    in property <bool> on-video;
+    in property <bool> shown: true;
+    spacing: 0;
+
+    CaptionButton {
+        icon: Icons.minimize;
+        label: "Minimize";
+        on-video: root.on-video;
+        shown: root.shown;
+        clicked => {
+            Shell.minimize();
+        }
+    }
+    // In full screen this button leaves it, as in Movies & TV.
+    CaptionButton {
+        icon: Shell.fullscreen ? Icons.fullscreen-exit : Shell.maximized ? Icons.restore : Icons.maximize;
+        label: Shell.fullscreen ? "Exit full screen" : Shell.maximized ? "Restore" : "Maximize";
+        on-video: root.on-video;
+        shown: root.shown;
+        clicked => {
+            if (Shell.fullscreen) {
+                Shell.toggle-fullscreen();
+            } else {
+                Shell.toggle-maximize();
+            }
+        }
+    }
+    CaptionButton {
+        icon: Icons.dismiss;
+        label: "Close";
+        close: true;
+        on-video: root.on-video;
+        shown: root.shown;
+        clicked => {
+            Shell.close();
+        }
+    }
+}
+
+// A 32px bar. Extra buttons placed inside it appear before the caption
+// buttons.
+export component TitleBar inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> show-back;
+    in property <bool> show-icon: true;
+    in property <bool> show-caption: true;
+    // False fades the caption buttons out, keeping their place.
+    in property <bool> caption-shown: true;
+    in property <bool> on-video;
+    callback back();
+    // Keyboard focus came to (true) or left (false) the back button.
+    callback focus-change(bool);
+
+    height: 32px;
+    accessible-role: window-title-bar;
+
+    WindowMoveArea {
+        enabled: !Shell.fullscreen;
+
+        TouchArea {
+            double-clicked => {
+                if (!Shell.fullscreen) {
+                    Shell.toggle-maximize();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 0;
+
+            if root.show-back: IconButton {
+                size: 32px;
+                width: 40px;
+                icon-size: Theme.icon-small;
+                icon: Icons.arrow-left;
+                tooltip: "Back";
+                shortcut: "Esc";
+                tooltip-below: true;
+                on-video: root.on-video;
+                border-radius: 0;
+                clicked => {
+                    root.back();
+                }
+                focus-change(gained) => {
+                    root.focus-change(gained);
+                }
+            }
+
+            if root.show-icon: HorizontalLayout {
+                padding-left: root.show-back ? 4px : 12px;
+                padding-right: 10px;
+                alignment: center;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: Icons.logo-small;
+                        width: 16px;
+                        height: 16px;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: root.show-icon ? 0 : 8px;
+                spacing: 8px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: root.title;
+                    color: root.on-video ? Theme.overlay-text : Theme.text;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                }
+                if root.detail != "": Text {
+                    text: root.detail;
+                    color: root.on-video ? Theme.overlay-text-secondary : Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+
+            @children
+
+            if root.show-caption: CaptionButtons {
+                on-video: root.on-video;
+                shown: root.caption-shown;
+            }
+        }
+    }
+}

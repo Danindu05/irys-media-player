@@ -1,0 +1,218 @@
+# Flatpak manifest for Irys Player.
+#
+# The release workflow builds it with flatpak-builder. The Rust crates come
+# from cargo-sources.json, which it writes next to this file from Cargo.lock
+# with flatpak-cargo-generator, so the build itself runs offline. To build it
+# by hand, see docs/building.md.
+#
+# Irys loads libmpv when it starts. The freedesktop runtime has no libmpv, so
+# it is built here with the libraries it needs that the runtime lacks.
+#
+# The meson and CMake modules are told to install their libraries in
+# /app/lib. flatpak-builder says so itself only from version 1.4.3; the
+# 1.4.2 in Ubuntu 24.04 leaves them to choose /app/lib64, where libmpv's
+# build, the cleanup below and the runtime do not look.
+
+id: io.github.danindu05.IrysPlayer
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: irys
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  # Network streams and playlists.
+  - --share=network
+  # Media is often opened by path, from removable drives too, and subtitles
+  # and playlist entries are found next to it. Nothing is written there.
+  - --filesystem=host:ro
+  # Screenshots go to Pictures/Irys.
+  - --filesystem=xdg-pictures/Irys:create
+  # Media controls. A window opened with --new-window takes a name of its own.
+  - --own-name=org.mpris.MediaPlayer2.irys
+  - --own-name=org.mpris.MediaPlayer2.irys.*
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - '*.la'
+  - '*.a'
+
+modules:
+  - name: libass
+    config-opts:
+      - --disable-static
+    post-install:
+      - cd "$FLATPAK_BUILDER_BUILDDIR" && install -Dm644 COPYING -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libass"
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+
+  # Guesses the character set of subtitle files that are not UTF-8.
+  - name: uchardet
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_STATIC=0
+      # Its CMakeLists.txt predates CMake 4.
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    cleanup:
+      - /bin
+    post-install:
+      - cd "$FLATPAK_BUILDER_BUILDDIR" && install -Dm644 COPYING -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/uchardet"
+    sources:
+      - type: archive
+        url: https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+        sha256: e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - -Ddemos=false
+    post-install:
+      - cd "$FLATPAK_BUILDER_BUILDDIR" && install -Dm644 LICENSE -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libplacebo"
+      # With the code it takes from its submodules: the OpenGL loader that
+      # glad generates, fast_float, and the Vulkan registry.
+      - |
+        cd "$FLATPAK_BUILDER_BUILDDIR"
+        for file in 3rdparty/glad/LICENSE 3rdparty/fast_float/LICENSE-* 3rdparty/Vulkan-Headers/LICENSE.md \
+            3rdparty/Vulkan-Headers/LICENSES/*; do
+          install -Dm644 "$file" "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libplacebo/$file"
+        done
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  # Decoders, demuxers and protocols as FFmpeg builds them by default, the
+  # hardware decoding that the runtime supports, and the PNG encoder for
+  # screenshots. Nothing else is encoded or muxed.
+  - name: ffmpeg
+    config-opts:
+      - --enable-shared
+      - --disable-static
+      - --disable-debug
+      - --disable-doc
+      - --disable-programs
+      - --disable-avdevice
+      - --disable-encoders
+      - --enable-encoder=png
+      - --disable-muxers
+      - --enable-gpl
+      - --enable-gnutls
+      - --enable-libdav1d
+      - --enable-libxml2
+      - --enable-libdrm
+      - --enable-vaapi
+      - --enable-vulkan
+    cleanup:
+      - /share/ffmpeg
+    post-install:
+      - cd "$FLATPAK_BUILDER_BUILDDIR" && install -Dm644 LICENSE.md COPYING.GPLv2 COPYING.LGPLv2.1 -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/ffmpeg"
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+        sha256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+
+  # mpv's X11 support needs it, and the runtime does not have it.
+  - name: libXpresent
+    post-install:
+      - cd "$FLATPAK_BUILDER_BUILDDIR" && install -Dm644 COPYING -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libXpresent"
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libxpresent.git
+        tag: libXpresent-1.0.2
+        commit: 4d92149372461bf575e8a09b1064a2884c38c3aa
+
+  # Only the library. Irys loads no scripts, so Lua and JavaScript are left
+  # out, and audio goes through PulseAudio, which PipeWire also serves.
+  #
+  # The features hardware decoding needs are named, so that a missing
+  # dependency stops the build instead of leaving them out: mpv opens VA-API
+  # through the X11 or Wayland display Irys passes it, and CUDA on NVIDIA.
+  # Handing VA-API frames to OpenGL needs EGL and libdrm but has no switch,
+  # so the release workflow checks for it. The drm switch stays at auto: it
+  # is for drawing without a desktop, which Irys never does and which needs
+  # libdisplay-info, and turning it off would also hide libdrm.
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dbuild-date=false
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dalsa=disabled
+      - -Djack=disabled
+      - -Dpipewire=disabled
+      - -Dmanpage-build=disabled
+      - -Dpulse=enabled
+      - -Duchardet=enabled
+      - -Dx11=enabled
+      - -Dwayland=enabled
+      - -Degl=enabled
+      - -Degl-x11=enabled
+      - -Degl-wayland=enabled
+      - -Dvaapi=enabled
+      - -Dvaapi-x11=enabled
+      - -Dvaapi-wayland=enabled
+      - -Dcuda-hwaccel=enabled
+      - -Dcuda-interop=enabled
+    # Its manual, if the SDK can build it.
+    cleanup:
+      - /share/doc
+    post-install:
+      - cd "$FLATPAK_BUILDER_BUILDDIR" && install -Dm644 Copyright LICENSE.GPL LICENSE.LGPL -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libmpv"
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/v0.42.0.tar.gz
+        sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+
+  - name: irys
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/irys/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml
+      - cargo build --offline --release --locked
+      - install -Dm755 target/release/irys -t ${FLATPAK_DEST}/bin
+      - install -Dm644 data/${FLATPAK_ID}.desktop -t ${FLATPAK_DEST}/share/applications
+      - install -Dm644 data/${FLATPAK_ID}.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo
+      - install -Dm644 assets/logo/irys.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - |
+        for size in 16 24 32 48 64 128 256 512; do
+          install -Dm644 assets/logo/png/irys-$size.png \
+            ${FLATPAK_DEST}/share/icons/hicolor/${size}x${size}/apps/${FLATPAK_ID}.png
+        done
+      - install -Dm644 LICENSE THIRD_PARTY_NOTICES.md README.md -t ${FLATPAK_DEST}/share/doc/irys-player
+      - install -Dm644 LICENSE -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/irys
+      - python3 packaging/crate-licenses.py ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/irys/rust-crates.txt
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .flatpak-builder
+          - flatpak_app
+          - repo
+          - target
+          - dist
+          - vendor
+          - samples
+      - cargo-sources.json

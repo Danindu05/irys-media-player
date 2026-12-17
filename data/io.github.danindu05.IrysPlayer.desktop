@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Irys Player
+GenericName=Media Player
+Comment=Play videos and music
+Icon=io.github.danindu05.IrysPlayer
+Exec=irys -- %U
+TryExec=irys
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.danindu05.IrysPlayer
+Categories=AudioVideo;Video;Audio;Player;
+Keywords=video;movie;film;music;audio;player;subtitles;mkv;mp4;
+MimeType=video/3gpp;video/3gpp2;video/dv;video/mp2t;video/mp4;video/mpeg;video/ogg;video/quicktime;video/webm;video/x-flv;video/x-m4v;video/x-matroska;video/x-matroska-3d;video/x-ms-asf;video/x-ms-wmv;video/x-msvideo;video/x-ogm+ogg;video/x-theora+ogg;application/mxf;application/vnd.rn-realmedia;audio/aac;audio/ac3;audio/amr;audio/flac;audio/mp4;audio/mpeg;audio/ogg;audio/vnd.dts;audio/webm;audio/x-aiff;audio/x-ape;audio/x-caf;audio/x-flac;audio/x-m4a;audio/x-matroska;audio/x-ms-wma;audio/x-musepack;audio/x-opus+ogg;audio/x-tta;audio/x-vorbis+ogg;audio/x-wav;audio/x-wavpack;audio/x-mpegurl;application/vnd.apple.mpegurl;
+X-KDE-Protocols=file,http,https,rtsp,rtsps,rtmp,rtmps,rtp,srt,udp,mms,mmsh,ftp
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=irys --new-window

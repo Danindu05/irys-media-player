@@ -1,0 +1,104 @@
+// Irys design tokens: colours, spacing, type, radii, icon sizes and motion.
+// Every component reads from here; nothing hard-codes a colour.
+
+export global Theme {
+    // Set from the settings.
+    in property <bool> dark: true;
+    in property <int> accent-index: 0;
+    in property <bool> animations: true;
+
+    // Accent presets: base, hover, pressed. Blue is the default.
+    property <[color]> accents: [#3B82F6, #6366F1, #8B5CF6, #14B8A6, #F43F5E, #F59E0B];
+    property <[color]> accents-hover: [#60A5FA, #818CF8, #A78BFA, #2DD4BF, #FB7185, #FBBF24];
+    property <[color]> accents-pressed: [#2563EB, #4F46E5, #7C3AED, #0D9488, #E11D48, #D97706];
+
+    out property <color> accent: accents[accent-index];
+    out property <color> accent-hover: accents-hover[accent-index];
+    out property <color> accent-pressed: accents-pressed[accent-index];
+    out property <color> on-accent: accent-index == 5 ? #0B1018 : #FFFFFF;
+    out property <color> accent-subtle: accent.with-alpha(dark ? 0.16 : 0.12);
+
+    // Surfaces.
+    out property <color> background: dark ? #0B1018 : #F6F8FB;
+    out property <color> background-alt: dark ? #101722 : #EEF2F7;
+    out property <color> surface: dark ? #141E2C : #FFFFFF;
+    out property <color> elevated: dark ? #1C2939 : #FFFFFF;
+    out property <color> border: dark ? #243244 : #DDE3EA;
+    out property <color> divider: dark ? #1E2A3A : #E6EBF1;
+
+    // Text.
+    out property <color> text: dark ? #F8FAFC : #0F172A;
+    out property <color> text-secondary: dark ? #94A3B8 : #475569;
+    out property <color> text-muted: dark ? #64748B : #64748B;
+
+    // Status.
+    out property <color> success: #22C55E;
+    out property <color> warning: #F59E0B;
+    out property <color> error: #EF4444;
+
+    // Interaction fills for controls on surfaces.
+    out property <color> hover-fill: dark ? #FFFFFF12 : #0F172A0D;
+    out property <color> pressed-fill: dark ? #FFFFFF0A : #0F172A08;
+    out property <color> selected-fill: accent.with-alpha(dark ? 0.18 : 0.12);
+
+    // Controls drawn over video are always light-on-dark.
+    out property <color> overlay-text: #F8FAFC;
+    out property <color> overlay-text-secondary: #CBD5E1;
+    out property <color> overlay-hover: #FFFFFF1F;
+    out property <color> overlay-pressed: #FFFFFF14;
+    out property <color> overlay-track: #FFFFFF38;
+    out property <color> overlay-buffered: #FFFFFF5C;
+    out property <color> overlay-panel: #0E1520F2;
+    out property <color> scrim: #000000A6;
+    out property <color> shadow: #00000066;
+    out property <color> close-hover: #C42B1C;
+
+    // Spacing scale.
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 24px;
+    out property <length> space-6: 32px;
+    out property <length> space-7: 48px;
+
+    // Type scale.
+    out property <length> font-caption: 12px;
+    out property <length> font-small: 13px;
+    out property <length> font-body: 14px;
+    out property <length> font-subtitle: 16px;
+    out property <length> font-title: 20px;
+    out property <length> font-display: 30px;
+    out property <int> weight-regular: 400;
+    out property <int> weight-medium: 500;
+    out property <int> weight-semibold: 600;
+
+    // Radii.
+    out property <length> radius-small: 4px;
+    out property <length> radius: 6px;
+    out property <length> radius-large: 8px;
+    out property <length> radius-dialog: 12px;
+
+    // Icon sizes.
+    out property <length> icon-small: 16px;
+    out property <length> icon: 20px;
+    out property <length> icon-large: 24px;
+
+    // Motion. Durations collapse to zero when animations are off.
+    out property <duration> fast: animations ? 120ms : 0ms;
+    out property <duration> normal: animations ? 180ms : 0ms;
+    out property <duration> slow: animations ? 220ms : 0ms;
+}
+
+export global Format {
+    // `m:ss` or `h:mm:ss`; `with-hours` keeps widths stable next to long durations.
+    public pure function time(seconds: float, with-hours: bool) -> string {
+        let total = Math.floor(Math.max(seconds, 0));
+        let hours = Math.floor(total / 3600);
+        let minutes = Math.floor(Math.mod(total, 3600) / 60);
+        let secs = Math.mod(total, 60);
+        let mm = (minutes < 10 && (hours > 0 || with-hours) ? "0" : "") + minutes;
+        let ss = (secs < 10 ? "0" : "") + secs;
+        return hours > 0 || with-hours ? hours + ":" + mm + ":" + ss : mm + ":" + ss;
+    }
+}

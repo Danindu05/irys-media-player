@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Irys Player</title>
+  <defs>
+    <radialGradient id="well" cx="50%" cy="45%" r="55%">
+      <stop offset="0" stop-color="#1C2939"/>
+      <stop offset="1" stop-color="#0B1018"/>
+    </radialGradient>
+  </defs>
+  <circle cx="128" cy="128" r="120.0" fill="#0B1018"/>
+  <circle cx="128" cy="128" r="116.0" fill="url(#well)"/>
+  <g stroke="#0B1018" stroke-width="3.2" stroke-linejoin="round">
+    <path d="M156.13 79.28 L99.87 79.28 L22.73 79.28 A116.00 116.00 0 0 1 117.56 12.47 Z" fill="#7CB5FB"/>
+    <path d="M184.26 128.00 L156.13 79.28 L117.56 12.47 A116.00 116.00 0 0 1 222.83 61.19 Z" fill="#5E94F0"/>
+    <path d="M156.13 176.72 L184.26 128.00 L222.83 61.19 A116.00 116.00 0 0 1 233.27 176.72 Z" fill="#2E61DE"/>
+    <path d="M99.87 176.72 L156.13 176.72 L233.27 176.72 A116.00 116.00 0 0 1 138.44 243.53 Z" fill="#1E4FD8"/>
+    <path d="M71.74 128.00 L99.87 176.72 L138.44 243.53 A116.00 116.00 0 0 1 33.17 194.81 Z" fill="#3C70E3"/>
+    <path d="M99.87 79.28 L71.74 128.00 L33.17 194.81 A116.00 116.00 0 0 1 22.73 79.28 Z" fill="#6CA3F5"/>
+  </g>
+  <path d="M167.66 128.00 L113.58 96.78 L113.58 159.22 Z" fill="#F8FAFC" stroke="#F8FAFC" stroke-width="9" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,483 @@
+// The playlist side panel.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Playback, Shell, Library, PlaylistItem } from "../globals.slint";
+import { IconButton, Button, TextField } from "../components/basics.slint";
+
+// Whether one of the panel's controls has the keyboard focus. Closing the
+// panel removes its controls without telling them, and Slint then sends key
+// presses nowhere, so the window gives the keyboard back to the shortcuts
+// when this is set.
+export global PlaylistFocus {
+    in-out property <bool> inside;
+}
+
+component PlaylistRow inherits Rectangle {
+    in property <PlaylistItem> item;
+    // Where the row is in the list, which the search may have filtered.
+    in property <int> list-index;
+    // The keyboard is on this row.
+    in property <bool> focused;
+    in property <bool> can-move;
+    in property <bool> is-first;
+    in property <bool> is-last;
+    callback play();
+    callback remove();
+    callback move-up();
+    callback move-down();
+
+    height: 56px;
+    border-radius: Theme.radius;
+    background: root.item.current ? Theme.accent.with-alpha(0.16) : touch.pressed ? Theme.overlay-pressed : touch.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.fast; }
+
+    accessible-role: list-item;
+    accessible-label: root.item.title;
+    accessible-description: root.item.detail;
+    accessible-item-index: root.list-index;
+    accessible-item-selected: root.item.current;
+    accessible-action-default => {
+        root.play();
+    }
+
+    if root.item.current: Rectangle {
+        x: 2px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 20px;
+        border-radius: 1.5px;
+        background: Theme.accent-hover;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.play();
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 6px;
+            spacing: 10px;
+
+            Rectangle {
+                width: 28px;
+                if root.item.current: Image {
+                    source: Playback.paused ? Icons.pause : Icons.play;
+                    width: 16px;
+                    height: 16px;
+                    colorize: Theme.accent-hover;
+                }
+                if !root.item.current: Text {
+                    text: root.item.index + 1;
+                    color: Theme.overlay-text-secondary;
+                    font-size: Theme.font-caption;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.item.title;
+                    color: root.item.current ? Theme.accent-hover : Theme.overlay-text;
+                    font-size: Theme.font-body;
+                    font-weight: root.item.current ? Theme.weight-semibold : Theme.weight-regular;
+                    overflow: elide;
+                }
+                if root.item.detail != "": Text {
+                    text: root.item.detail;
+                    color: Theme.overlay-text-secondary;
+                    font-size: Theme.font-caption;
+                    overflow: elide;
+                }
+            }
+
+            Rectangle {
+                visible: touch.has-hover;
+                width: touch.has-hover ? actions.preferred-width : 0px;
+
+                actions := HorizontalLayout {
+                spacing: 0;
+
+                if root.can-move: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 30px;
+                        icon-size: Theme.icon-small;
+                        icon: Icons.arrow-up;
+                        tooltip: "Move up";
+                        tab-stop: false;
+                        enabled: !root.is-first;
+                        clicked => {
+                            root.move-up();
+                        }
+                    }
+                }
+                if root.can-move: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 30px;
+                        icon-size: Theme.icon-small;
+                        icon: Icons.arrow-down;
+                        tooltip: "Move down";
+                        tab-stop: false;
+                        enabled: !root.is-last;
+                        clicked => {
+                            root.move-down();
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 30px;
+                        icon-size: Theme.icon-small;
+                        icon: Icons.dismiss;
+                        tooltip: "Remove";
+                        tab-stop: false;
+                        clicked => {
+                            root.remove();
+                        }
+                    }
+                }
+                }
+            }
+        }
+    }
+
+    // Drawn inside the row, so that the edges of the list cannot cut it off.
+    if root.focused: Rectangle {
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.border-radius;
+    }
+}
+
+export component PlaylistPanel inherits Rectangle {
+    property <bool> filtering: Library.filter != "";
+    property <int> total: Library.items.length;
+
+    // The row that the arrow keys move between, marked while the list has
+    // the keyboard; -1 until the list first gets it, when it starts on the
+    // playing entry.
+    property <int> active-row: -1;
+    // The same row, kept inside the list as the list shrinks.
+    property <int> focus-row: Math.max(0, Math.min(root.active-row, root.total - 1));
+    // Whether the list has the keyboard. Kept here rather than read from the
+    // list, which goes away when it empties.
+    property <bool> list-focused;
+
+    property <bool> focus-inside: close-button.has-focus || search.has-focus || root.list-focused
+        || add-files.has-focus || add-folder.has-focus || import-button.has-focus || save-button.has-focus
+        || clear-button.has-focus || repeat-button.has-focus || shuffle-button.has-focus;
+
+    init => {
+        PlaylistFocus.inside = false;
+    }
+    changed focus-inside => {
+        PlaylistFocus.inside = self.focus-inside;
+    }
+    // Deleting the last entry from the keyboard removes the list, and the
+    // keyboard with it, so the search or Add files takes the keyboard.
+    changed total => {
+        if (root.total == 0 && root.list-focused) {
+            root.list-focused = false;
+            if (root.filtering) {
+                search.focus();
+            } else {
+                add-files.focus();
+            }
+        }
+    }
+
+    // Keeps the mark on its entry when the entries at `from` and `to` swap
+    // places.
+    function follow-move(from: int, to: int) {
+        if (root.active-row < 0) {
+            return;
+        }
+        if (root.focus-row == from) {
+            root.active-row = to;
+        } else if (root.focus-row == to) {
+            root.active-row = from;
+        }
+    }
+
+    background: #0E1520F5;
+    border-radius: Theme.radius-large;
+    border-width: 1px;
+    border-color: #FFFFFF1A;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000080;
+    clip: true;
+
+    // Keep clicks from reaching the video underneath.
+    TouchArea { }
+
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 8px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Playlist";
+                    color: Theme.overlay-text;
+                    font-size: Theme.font-title;
+                    font-weight: Theme.weight-semibold;
+                }
+                Text {
+                    text: Library.summary;
+                    color: Theme.overlay-text-secondary;
+                    font-size: Theme.font-caption;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                close-button := IconButton {
+                    size: 36px;
+                    icon-size: Theme.icon-small;
+                    icon: Icons.dismiss;
+                    tooltip: "Close playlist";
+                    tooltip-below: true;
+                    shortcut: Shell.key-playlist;
+                    clicked => {
+                        Shell.toggle-playlist();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            search := TextField {
+                on-video: true;
+                icon: Icons.search;
+                placeholder: "Search playlist";
+                label: "Search playlist";
+                text: Library.filter;
+                edited(text) => {
+                    // Other entries fill the list, so the mark starts over.
+                    root.active-row = -1;
+                    Library.filter = text;
+                    Library.filter-changed(text);
+                }
+            }
+        }
+
+        if root.total == 0: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 6px;
+            padding: 24px;
+            Text {
+                text: root.filtering ? "No matches" : "The playlist is empty";
+                color: Theme.overlay-text;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: root.filtering ? "Try a different search." : "Add files or a folder to start.";
+                color: Theme.overlay-text-secondary;
+                font-size: Theme.font-small;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        // The list is a single stop for the keyboard, which moves a mark
+        // from row to row. The rows cannot hold the focus themselves: the
+        // list makes only the rows in sight and makes them again whenever
+        // the playlist changes, and a row that goes takes the keyboard with
+        // it.
+        if root.total > 0: list-focus := FocusScope {
+            vertical-stretch: 1;
+            min-height: 56px;
+            focus-on-click: false;
+            accessible-role: list;
+            accessible-label: "Playlist";
+            accessible-item-count: root.total;
+            accessible-delegate-focus: root.focus-row;
+
+            // How many whole rows are in sight, for Page Up and Page Down.
+            property <int> page: Math.max(1, Math.floor(entries.visible-height / 56px));
+
+            function go-to(row: int) {
+                root.active-row = Math.clamp(row, 0, root.total - 1);
+                entries.ensure-row-visible(root.active-row, ScrollBehavior.instant);
+            }
+
+            focus-gained(reason) => {
+                root.list-focused = true;
+                if (root.active-row < 0) {
+                    root.active-row = Math.max(Library.current-row, 0);
+                }
+                if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
+                    entries.ensure-row-visible(root.focus-row, ScrollBehavior.instant);
+                }
+            }
+            focus-lost => {
+                root.list-focused = false;
+            }
+            key-pressed(event) => {
+                if (event.modifiers.control || event.modifiers.meta) {
+                    return reject;
+                }
+                if (event.modifiers.alt) {
+                    // Alt+Up and Alt+Down move the entry, as its arrow
+                    // buttons do.
+                    if (root.filtering || (event.text != Key.UpArrow && event.text != Key.DownArrow)) {
+                        return reject;
+                    }
+                    let from = root.focus-row;
+                    let to = event.text == Key.UpArrow ? from - 1 : from + 1;
+                    if (to >= 0 && to < root.total) {
+                        root.active-row = to;
+                        Library.move(Library.items[from].index, Library.items[to].index);
+                        entries.ensure-row-visible(to, ScrollBehavior.instant);
+                    }
+                    return accept;
+                }
+                if (event.text == Key.UpArrow) {
+                    self.go-to(root.focus-row - 1);
+                } else if (event.text == Key.DownArrow) {
+                    self.go-to(root.focus-row + 1);
+                } else if (event.text == Key.PageUp) {
+                    self.go-to(root.focus-row - self.page);
+                } else if (event.text == Key.PageDown) {
+                    self.go-to(root.focus-row + self.page);
+                } else if (event.text == Key.Home) {
+                    self.go-to(0);
+                } else if (event.text == Key.End) {
+                    self.go-to(root.total - 1);
+                } else if (event.text == Key.Return) {
+                    Library.play(Library.items[root.focus-row].index);
+                } else if (event.text == Key.Delete) {
+                    Library.remove(Library.items[root.focus-row].index);
+                } else {
+                    return reject;
+                }
+                return accept;
+            }
+
+            entries := ListView {
+                // The focus scope above stands for the list.
+                accessible-role: none;
+                for item[row] in Library.items: HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    PlaylistRow {
+                        item: item;
+                        list-index: row;
+                        focused: list-focus.has-focus && row == root.focus-row;
+                        can-move: !root.filtering;
+                        is-first: row == 0;
+                        is-last: row == root.total - 1;
+                        play => {
+                            root.active-row = row;
+                            Library.play(item.index);
+                        }
+                        remove => {
+                            if (root.active-row >= 0 && row < root.focus-row) {
+                                root.active-row = root.focus-row - 1;
+                            }
+                            Library.remove(item.index);
+                        }
+                        move-up => {
+                            root.follow-move(row, row - 1);
+                            Library.move(item.index, item.index - 1);
+                        }
+                        move-down => {
+                            root.follow-move(row, row + 1);
+                            Library.move(item.index, item.index + 1);
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: #FFFFFF14;
+        }
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 0;
+
+            add-files := IconButton {
+                icon: Icons.add;
+                tooltip: "Add files";
+                clicked => {
+                    Library.add-files();
+                }
+            }
+            add-folder := IconButton {
+                icon: Icons.folder-open;
+                tooltip: "Add folder";
+                clicked => {
+                    Library.add-folder();
+                }
+            }
+            import-button := IconButton {
+                icon: Icons.document;
+                tooltip: "Import playlist (M3U)";
+                clicked => {
+                    Library.import();
+                }
+            }
+            save-button := IconButton {
+                icon: Icons.save;
+                tooltip: "Save playlist (M3U)";
+                enabled: root.total > 0;
+                clicked => {
+                    Library.export();
+                }
+            }
+            clear-button := IconButton {
+                icon: Icons.delete;
+                tooltip: "Clear playlist";
+                enabled: root.total > 0;
+                clicked => {
+                    Library.clear();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            repeat-button := IconButton {
+                icon: Playback.repeat-mode == "one" ? Icons.repeat-one : Playback.repeat-mode == "all" ? Icons.repeat-all : Icons.repeat-off;
+                tooltip: Playback.repeat-mode == "one" ? "Repeat: one" : Playback.repeat-mode == "all" ? "Repeat: all" : "Repeat: off";
+                checked: Playback.repeat-mode != "off";
+                clicked => {
+                    Playback.cycle-repeat();
+                }
+            }
+            shuffle-button := IconButton {
+                icon: Playback.shuffle ? Icons.shuffle : Icons.shuffle-off;
+                tooltip: Playback.shuffle ? "Shuffle: on" : "Shuffle: off";
+                checked: Playback.shuffle;
+                clicked => {
+                    Playback.toggle-shuffle();
+                }
+            }
+        }
+    }
+}
